@@ -1,0 +1,17 @@
+{
+  "schema": "catos.user-strategy",
+  "schema_version": 1,
+  "strategy_id": "example-rsi-reversion",
+  "version": "v1",
+  "name": "範例：RSI2 順勢均值回歸（多／空）",
+  "description": "型態：均值回歸（適用 15m／1H）。以長均線定多空方向，在順大勢前提下捕捉短週期 RSI 過度反應的回歸；已知失效：單邊極端趨勢接刀或突破前高後的連續軋空。僅供教學與基準對照範例，非獲利保證。",
+  "entry": "RsiReversion",
+  "parameters": [
+    {"name": "rsi_period", "min": 2, "max": 30, "default": 4},
+    {"name": "trend_bars", "min": 10, "max": 300, "default": 60},
+    {"name": "oversold", "min": 5, "max": 45, "default": 15},
+    {"name": "overbought", "min": 55, "max": 95, "default": 85}
+  ],
+  "lookback": "trend_bars",
+  "constraints": [["rsi_period", "<", "trend_bars"], ["oversold", "<", "overbought"]]
+}

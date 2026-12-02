@@ -1,0 +1,308 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./incident-feed.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * catOS design system — Noir & Gold.
+ * Terminal-grade data UI: near-black surfaces, hairline gold rules,
+ * monospaced numerics.
+ */
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 1px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 6px);
+  --radius-3xl: calc(var(--radius) + 8px);
+  --radius-4xl: calc(var(--radius) + 10px);
+
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --font-display: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+
+  /*
+   * Terminal type scale (t = terminal density · 2026-11-25 使用者定案緊湊終端刻度).
+   * The only font sizes allowed below Tailwind's text-xs/sm in app code;
+   * arbitrary text-[Npx] values are rejected by `npm run check:tokens`.
+   *   text-t1 10.5px  micro labels, badges, axis ticks
+   *   text-t2 11.5px  dense table cells, secondary meta, tabs
+   *   text-t3 12.5px  default terminal body / row text
+   *   text-t4 13.5px  emphasised row text, card titles
+   * Scales proportionally with --ui-content-scale from personalOsStore.
+   */
+  --text-t1: calc(10.5px * var(--ui-content-scale, 1));
+  --text-t2: calc(11.5px * var(--ui-content-scale, 1));
+  --text-t3: calc(12.5px * var(--ui-content-scale, 1));
+  --text-t4: calc(13.5px * var(--ui-content-scale, 1));
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+
+  --color-gold: var(--gold);
+  --color-gold-bright: var(--gold-bright);
+  --color-gold-dim: var(--gold-dim);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-up: var(--up);
+  --color-down: var(--down);
+  --color-warn: var(--warn);
+  --color-info: var(--info);
+
+  --color-chart-1: var(--gold);
+  --color-chart-2: var(--up);
+  --color-chart-3: var(--info);
+  --color-chart-4: var(--warn);
+  --color-chart-5: var(--down);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+:root {
+  --radius: 0.5rem;
+
+  --background: #000000;
+  --foreground: #f2f2f2;
+  --surface: #0e0e11;
+  --surface-raised: #18181d;
+
+  --card: var(--surface);
+  --card-foreground: var(--foreground);
+  --popover: #16161b;
+  --popover-foreground: var(--foreground);
+
+  --gold: #f08a3e;
+  --gold-bright: #ffbe6b;
+  --gold-dim: #b46326;
+  --accent-hex: #f08a3e;
+  --cta-from: #ffbe6b;
+  --cta-to: #e67e30;
+
+  --primary: var(--gold);
+  --primary-foreground: #140c05;
+  --secondary: var(--surface-raised);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--surface-raised);
+  --muted-foreground: #8a8d96;
+  --accent: color-mix(in oklab, var(--primary) 14%, var(--surface));
+  --accent-foreground: var(--foreground);
+
+  --up: #24c078;
+  --down: #ef4a5c;
+  --warn: #f5a524;
+  --info: #4b91f1;
+
+  --destructive: #ef4a5c;
+  --destructive-foreground: #fafafa;
+
+  --border: rgba(255, 255, 255, 0.08);
+  --input: rgba(255, 255, 255, 0.14);
+  --ring: rgba(240, 138, 62, 0.45);
+
+  --sidebar: #060608;
+  --sidebar-foreground: #d8dae0;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: rgba(255, 255, 255, 0.07);
+  --sidebar-ring: var(--ring);
+  --allocation-btc: #f08a3e;
+  --allocation-eth: #8b8df8;
+  --allocation-sol: #4b91f1;
+  --allocation-arb: #f5b942;
+  --allocation-cash: #525560;
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  html,
+  body {
+    overscroll-behavior-y: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    margin: 0;
+    color-scheme: dark;
+    caret-color: var(--primary);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: 0;
+  }
+}
+
+/* =========================================================================
+ * 全域字體縮放與數據密度引擎 (解決內容與數字固定小字問題)
+ * ========================================================================= */
+:root {
+  --ui-font-scale: 1;
+  --ui-content-scale: 1;
+  --text-t1: calc(10.5px * var(--ui-content-scale, 1));
+  --text-t2: calc(11.5px * var(--ui-content-scale, 1));
+  --text-t3: calc(12.5px * var(--ui-content-scale, 1));
+  --text-t4: calc(13.5px * var(--ui-content-scale, 1));
+}
+
+/* 精準接管 Tailwind 任意像素類別，讓數據內容隨全域縮放等比例放大縮小 */
+.text-\[9px\] { font-size: calc(0.5625rem * var(--ui-content-scale, 1)) !important; }
+.text-\[9\.5px\] { font-size: calc(0.59375rem * var(--ui-content-scale, 1)) !important; }
+.text-\[10px\] { font-size: calc(0.625rem * var(--ui-content-scale, 1)) !important; }
+.text-\[11px\] { font-size: calc(0.6875rem * var(--ui-content-scale, 1)) !important; }
+.text-\[12px\] { font-size: calc(0.75rem * var(--ui-content-scale, 1)) !important; }
+.text-\[13px\] { font-size: calc(0.8125rem * var(--ui-content-scale, 1)) !important; }
+
+/* 現代純黑微光圓角卡片面板，對齊 Sentrix 實機 14px 圓角層次 */
+@utility panel {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  position: relative;
+  border-radius: 14px;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+/* Sentrix 同款暖金／主輔色柔光漸層主行動按鈕 */
+.catos-cta-pill {
+  background: linear-gradient(95deg, var(--cta-from), var(--cta-to));
+  color: var(--primary-foreground);
+  box-shadow: 0 2px 14px color-mix(in srgb, var(--accent-hex) 28%, transparent);
+}
+.catos-cta-pill:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 4px 18px color-mix(in srgb, var(--accent-hex) 38%, transparent);
+}
+
+body, aside, nav, header {
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+@utility num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+@utility label-xs {
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  letter-spacing: 0;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
+}
+
+@keyframes cat-flash-up {
+  from {
+    background-color: color-mix(in oklab, var(--color-up) 22%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@keyframes cat-flash-down {
+  from {
+    background-color: color-mix(in oklab, var(--color-down) 22%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@utility flash-up {
+  animation: cat-flash-up 0.6s ease-out;
+}
+
+@utility flash-down {
+  animation: cat-flash-down 0.6s ease-out;
+}
+
+@keyframes cat-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@utility slide-in-row {
+  animation: cat-slide-in 0.35s ease-out;
+}
+
+.terminal-chart .recharts-cartesian-axis-tick text { font-family: var(--font-mono); }
+.allocation-btc { background: var(--allocation-btc); }
+.allocation-eth { background: var(--allocation-eth); }
+.allocation-sol { background: var(--allocation-sol); }
+.allocation-arb { background: var(--allocation-arb); }
+.allocation-cash { background: var(--allocation-cash); }
+
+/* Bloomberg / TradingView 專業終端 5px 微光極簡滾動條 */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--primary) 55%, transparent);
+}
+
+/* 行動端工程底線：iOS Safari 輸入框字級 >= 16px，避免聚焦自動放大 */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}

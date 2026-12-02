@@ -1,0 +1,23 @@
+{
+  "schema": "catos.user-strategy",
+  "schema_version": 1,
+  "strategy_id": "core-tsmom-1d",
+  "version": "v1",
+  "name": "核心：BTC 日線波動目標時序動能（多／空）",
+  "description": "型態：多尺度時間序列動能＋波動率控倉（1D UTC 收盤決策，適用 BTC-USDT-SWAP 0.01 BTC/張）。採 Hurst-Ooi-Pedersen (2017) 30／91／365 日三尺度動能平均方向，為滿足 CatOS 重啟一致性改採 60 日有限樣本標準差（零 EWMA 無限記憶）、25% 年化波動目標並硬限 45% 單幣名目曝險以對齊 CatOS 0.50x 風控上限，搭配 20% 倉位緩衝帶抑低換手。2023–2026 四年真實 OKX 數據含資金費實證 4 年全正（5,000 USDT 整數張 +46.71%、MDD 12.95%、Sharpe 0.807），跨 9 幣 8/9 勝；已知失效：長期橫盤震盪與單日急反轉（如 XRP 震盪期）。需由使用者以 CLI 核准後方可上 Bot。",
+  "entry": "CoreTsmom1D",
+  "parameters": [
+    {"name": "fast_days", "min": 5, "max": 120, "default": 30},
+    {"name": "mid_days", "min": 20, "max": 240, "default": 91},
+    {"name": "slow_bars", "min": 60, "max": 512, "default": 366},
+    {"name": "vol_days", "min": 10, "max": 180, "default": 60},
+    {"name": "target_vol_pct", "min": 5, "max": 100, "default": 25},
+    {"name": "max_lev_pct", "min": 10, "max": 48, "default": 45}
+  ],
+  "lookback": "slow_bars",
+  "constraints": [
+    ["fast_days", "<", "mid_days"],
+    ["mid_days", "<", "slow_bars"],
+    ["vol_days", "<", "slow_bars"]
+  ]
+}

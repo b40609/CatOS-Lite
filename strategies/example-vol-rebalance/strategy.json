@@ -1,0 +1,16 @@
+{
+  "schema": "catos.user-strategy",
+  "schema_version": 1,
+  "strategy_id": "example-vol-rebalance",
+  "version": "v1",
+  "name": "範例：波動率控倉門檻再平衡（多／平）",
+  "description": "型態：波動率控倉＋門檻再平衡（適用 1H／4H／1D）。對標 Shannon's Demon 倉位再平衡溢價思想：正常波動時於均價負偏離帶補倉至滿倉、正偏離帶收割至半倉或平倉，實現波動超過 max_vol_bps 時清倉避險；已知失效：單邊狂牛跑輸滿倉持有、極端閃崩滯後。僅供教學範例，非獲利保證。",
+  "entry": "VolTargetRebalance",
+  "parameters": [
+    {"name": "vol_bars", "min": 10, "max": 240, "default": 30},
+    {"name": "band_bps", "min": 50, "max": 1000, "default": 200},
+    {"name": "max_vol_bps", "min": 100, "max": 5000, "default": 450}
+  ],
+  "lookback": "vol_bars",
+  "constraints": []
+}

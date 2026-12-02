@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Frontend
+node_modules/
+frontend/dist/
+.vite/
+
+# Local secrets & credentials (never commit)
+.env
+.env.*
+!.env.example
+credentials/
+secrets/
+*.pem
+*.key
+
+# Local market data, SQLite WAL & runtime outputs
+/data/
+/outputs/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+
+# User custom strategies (only README and official examples are tracked)
+/strategies/*
+!/strategies/README.md
+!/strategies/core-tsmom-1d/
+!/strategies/example-sma-cross/
+!/strategies/example-rsi-reversion/
+!/strategies/example-dual-thrust/
+!/strategies/example-vol-rebalance/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

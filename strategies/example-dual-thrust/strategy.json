@@ -1,0 +1,15 @@
+{
+  "schema": "catos.user-strategy",
+  "schema_version": 1,
+  "strategy_id": "example-dual-thrust",
+  "version": "v1",
+  "name": "範例：Dual Thrust 波動區間突破（多／空）",
+  "description": "型態：波動區間突破（適用 15m／1H／4H）。以前 range_bars 減 1 根的 HH-LC 與 HC-LL 最大震幅為基準，從當前開盤價上下展開通道突破進場；已知失效：低波動窄幅盤整與長影線假突破反覆洗盤。僅供教學與基準對照範例，非獲利保證。",
+  "entry": "DualThrust",
+  "parameters": [
+    {"name": "range_bars", "min": 5, "max": 240, "default": 25},
+    {"name": "k_bps", "min": 1000, "max": 15000, "default": 5000}
+  ],
+  "lookback": "range_bars",
+  "constraints": []
+}

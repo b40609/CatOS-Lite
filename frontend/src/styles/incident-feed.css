@@ -1,0 +1,148 @@
+/*
+ * 待處理與事件審計：同軌時間軸（2026-11-25 定案架構 8）
+ *
+ * 光點（2026-11-25 使用者定案「刻線實心點」）：7px 純色實心，不加漸層、不加常駐光暈，不做任何動畫。
+ * 對照稿：docs/design/2026-11-25-incident-dot-pick/index.html 的方案 A。
+ *
+ * 對齊：光軌與光點畫在同一個 15px 節點欄裡（光軌 left 7px、寬 1px；光點 left 4px、寬 7px），
+ * 兩者中心都在 7.5px，不靠外層絕對定位的 left 計算，所以欄寬怎麼變都不會歪。
+ * 配合 10.5/11.5/12.5/13.5px 緊湊終端字級：列標頭固定 30px，光點 top 11.5px，中心 15px = 標頭一半。
+ * 標頭裡的光軌拆成上下兩段，在光點上下各留 3px 切口（上段到 8.5px、下段從 21.5px 起）。
+ */
+
+.tl-feed {
+  position: relative;
+}
+
+.tl-row {
+  --tc: var(--muted-foreground);
+  position: relative;
+}
+.tl-tone-info { --tc: var(--info); }
+.tl-tone-warn { --tc: var(--warn); }
+.tl-tone-up { --tc: var(--up); }
+.tl-tone-down { --tc: var(--down); }
+.tl-tone-pri { --tc: var(--primary); }
+.tl-tone-muted { --tc: var(--muted-foreground); }
+
+.tl-head,
+.tl-body {
+  display: grid;
+  grid-template-columns: 58px 15px minmax(0, 1fr);
+  column-gap: 8px;
+  padding: 0 6px;
+}
+
+.tl-head {
+  height: 34px;
+  align-items: center;
+  border-radius: 8px;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 0.12s ease;
+}
+.tl-head:hover { background-color: rgb(255 255 255 / 0.036); }
+.tl-head:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 55%, transparent); }
+.tl-row.is-alert > .tl-head { background-color: color-mix(in oklab, var(--tc) 5%, transparent); }
+.tl-row.is-alert > .tl-head:hover { background-color: color-mix(in oklab, var(--tc) 8.5%, transparent); }
+.tl-row.is-open > .tl-head { background-color: rgb(255 255 255 / 0.045); }
+.tl-row.is-open.is-alert > .tl-head { background-color: color-mix(in oklab, var(--tc) 9.5%, transparent); }
+
+/* 下方留白放在面板的 margin（格內），不用 padding：padding 不算列高，節點欄的光軌會在那段斷掉 */
+.tl-body {
+  align-items: start;
+}
+
+/* 時間欄：秒數降一階 */
+.tl-time {
+  font-family: var(--font-mono);
+  font-size: var(--text-t2);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  color: color-mix(in oklab, var(--muted-foreground) 80%, transparent);
+}
+.tl-time-sec { color: var(--muted-foreground); opacity: 0.48; }
+
+/* 節點欄：光軌與光點疊在同一格（列高 34px → 中心 17px，點 13.5..20.5px，上下切口精準 3px） */
+.tl-node {
+  position: relative;
+  align-self: stretch;
+}
+.tl-rail {
+  position: absolute;
+  left: 7px;
+  width: 1px;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in oklab, var(--foreground) 11%, transparent);
+  pointer-events: none;
+}
+.tl-rail-t { bottom: auto; height: 10.5px; }
+.tl-rail-b { top: 23.5px; }
+.tl-feed > .tl-row:first-child > .tl-head .tl-rail-t { display: none; }
+.tl-feed > .tl-row:last-child > .tl-head .tl-rail-b { display: none; }
+.tl-feed > .tl-row:last-child > .tl-body .tl-rail { display: none; }
+
+/* 實心點：純色、無漸層、無外光、無動畫 */
+.tl-dot {
+  position: absolute;
+  left: 4px;
+  top: 13.5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tc);
+  pointer-events: none;
+}
+.tl-tone-muted .tl-dot { background: color-mix(in oklab, var(--tc) 70%, transparent); }
+
+/* 列標頭內容 */
+.tl-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* 克制柔和霧底無框標籤（降噪至 Sentrix / Linear 級別） */
+.tl-tag {
+  flex-shrink: 0;
+  width: 46px;
+  height: 20px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: var(--text-t1);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  white-space: nowrap;
+  background: color-mix(in oklab, var(--tc) 9%, transparent);
+  color: color-mix(in oklab, var(--tc) 86%, var(--foreground));
+}
+.tl-row.is-alert .tl-tag {
+  background: color-mix(in oklab, var(--tc) 16%, transparent);
+  color: var(--tc);
+}
+
+/* 展開面板（圓潤深炭無壓迫感） */
+.tl-panel {
+  margin: 4px 0 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgb(255 255 255 / 0.07);
+  background: rgb(255 255 255 / 0.024);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  cursor: default;
+}
+
+/* 待處理區底色（與下方審計流水微層次分區） */
+.tl-zone {
+  background: rgb(255 255 255 / 0.015);
+}
