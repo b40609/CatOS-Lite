@@ -191,7 +191,7 @@ class CatOSLiteV3Tests(unittest.TestCase):
             h = client.get("/api/lite/health")
             self.assertEqual(h.status_code, 200)
             hj = h.json()
-            self.assertEqual(hj["version"], "0.3.0-cross-anycap")
+            self.assertEqual(hj["version"], "0.4.0-demo-cut2")
             self.assertFalse(hj["pro_modules_loaded"])
             self.assertTrue(hj["live_locked"])
             self.assertTrue(hj["zero_key_ready"])
@@ -275,7 +275,7 @@ class CatOSLiteV3Tests(unittest.TestCase):
             ej = r_ext.json()
             env_map = {e["id"]: e for e in ej["environments"]}
             self.assertEqual(env_map["paper"]["status"], "active")
-            self.assertEqual(env_map["demo"]["status"], "disabled_cut2")
+            self.assertIn(env_map["demo"]["status"], ("ready", "needs_key"))
             self.assertEqual(env_map["live"]["status"], "hard_locked")
             self.assertEqual(len(ej["demo_48h_checklist"]), 6)
             core_strat = next((s for s in ej["folder_strategies"] if s["strategy_id"] == "core-tsmom-1d"), None)

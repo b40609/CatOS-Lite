@@ -42,6 +42,7 @@ export const LiteApp: React.FC = () => {
   const [trading, setTrading] = useState<TradingResponse | null>(null);
   const [extensions, setExtensions] = useState<ExtensionsResponse | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingDraft, setPendingDraft] = useState<Record<string, string> | null>(null);
   const [toast, setToast] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
   const showToast = useCallback((tone: 'ok' | 'err', text: string) => {
@@ -267,6 +268,8 @@ export const LiteApp: React.FC = () => {
           {tab === 'strategies' && (
             <StrategiesPage
               data={strategies}
+              pendingDraft={pendingDraft}
+              onDraftConsumed={() => setPendingDraft(null)}
               onApplied={(msg) => {
                 showToast('ok', msg);
                 void refreshAll();
@@ -284,11 +287,22 @@ export const LiteApp: React.FC = () => {
               onFlattenAll={handleFlattenAll}
             />
           )}
-          {tab === 'backtest' && <BacktestPage onError={(msg) => showToast('err', msg)} />}
+          {tab === 'backtest' && (
+            <BacktestPage
+              onError={(msg) => showToast('err', msg)}
+              onApplyDraft={(patch) => {
+                setPendingDraft(patch);
+                showToast('ok', `已將高原草稿（方向倍率 ${patch.directional_multiplier}x）帶入策略預覽，請檢查壓測後再儲存`);
+                setTab('strategies');
+              }}
+            />
+          )}
           {tab === 'extensions' && (
             <ConnectionsExtensionsPage
               data={extensions}
               onCopied={(msg) => showToast('ok', msg)}
+              onError={(msg) => showToast('err', msg)}
+              onRefresh={() => void refreshAll()}
             />
           )}
         </main>

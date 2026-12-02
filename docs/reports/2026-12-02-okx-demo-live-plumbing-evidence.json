@@ -1,0 +1,179 @@
+{
+  "connection": {
+    "credentials_file": "OKX_API.txt",
+    "sets_found": 2,
+    "selected_set": 2,
+    "account_config": {
+      "label": "catOSv1_Demo",
+      "acctLv": "2",
+      "posMode": "net_mode",
+      "perm": "read_only,trade",
+      "uid": "2747",
+      "level": "Lv1"
+    },
+    "note": "共 2 組金鑰，自動選定第 2 組（標籤 catOSv1_Demo；第 1 組不可用(50119)）"
+  },
+  "preflight_before": {
+    "ready_to_trade": true,
+    "blockers": [],
+    "warnings": [],
+    "equity_usdt": "4955.14",
+    "usdt_avail": "4961.14",
+    "open_positions_count": 0,
+    "pending_orders_count": 0,
+    "carry_feasibility": [
+      {
+        "pair": "BTC 現貨+永續套利",
+        "target_usdt": "330.34",
+        "spot_qty": "0.0055",
+        "swap_contracts": "0.55",
+        "actual_notional_usdt": "327.96",
+        "feasible": true,
+        "note": "可雙腿成對下單"
+      },
+      {
+        "pair": "DOGE 現貨+永續套利",
+        "target_usdt": "330.34",
+        "spot_qty": "5600",
+        "swap_contracts": "5.6",
+        "actual_notional_usdt": "329.90",
+        "feasible": true,
+        "note": "可雙腿成對下單"
+      },
+      {
+        "pair": "LINK 現貨+永續套利",
+        "target_usdt": "330.34",
+        "spot_qty": "37.12",
+        "swap_contracts": "37.12",
+        "actual_notional_usdt": "330.26",
+        "feasible": true,
+        "note": "可雙腿成對下單"
+      }
+    ],
+    "checked_at_utc": "2026-12-02T11:00:19Z"
+  },
+  "min_roundtrip_doge": {
+    "ok": true,
+    "inst_id": "DOGE-USDT-SWAP",
+    "bbo_mid": "0.0588875",
+    "open_order": {
+      "cl_ord_id": "dmo465ee611c8a08a4a79bd",
+      "filled_qty": "10.00",
+      "avg_px": "0.05889",
+      "fee_usdt": "0.000294",
+      "state": "FILLED",
+      "tag": "41cb53c54d6dABDE"
+    },
+    "close_order": {
+      "cl_ord_id": "dmc9fe526df7e68985cd625",
+      "filled_qty": "10.00",
+      "avg_px": "0.0588758",
+      "fee_usdt": "0.000294",
+      "state": "FILLED",
+      "tag": "41cb53c54d6dABDE"
+    },
+    "mid_position_base": "10.00",
+    "final_position_base": "0",
+    "final_equity_usdt": "4955.14"
+  },
+  "dry_run_rebalance": {
+    "ok": true,
+    "dry_run": true,
+    "run_key": "dm1796209230",
+    "halted": false,
+    "halt_reason": "",
+    "planned_orders": [
+      {
+        "inst_id": "ETH-USDT-SWAP",
+        "side": "sell",
+        "qty": "0.6109436002162292029551324403868100186197369211364",
+        "delta_usdt": "1017.16",
+        "exec_mode": "MAKER_CHASE",
+        "is_reduce": false,
+        "strategy_id": "directional_3core",
+        "note": "ct=6.11"
+      },
+      {
+        "inst_id": "SOL-USDT-SWAP",
+        "side": "buy",
+        "qty": "16.99294019933554817275747508305647840531561461794",
+        "delta_usdt": "1227.57",
+        "exec_mode": "MAKER_CHASE",
+        "is_reduce": false,
+        "strategy_id": "directional_3core",
+        "note": "ct=17.00"
+      },
+      {
+        "inst_id": "BTC-USDT",
+        "side": "buy",
+        "qty": "0.0054993780614964745642239515055605660813850956041856",
+        "delta_usdt": "328.05",
+        "exec_mode": "MAKER_CHASE",
+        "is_reduce": false,
+        "strategy_id": "carry_3_spot_swap",
+        "note": "open_spot_first"
+      },
+      {
+        "inst_id": "BTC-USDT-SWAP",
+        "side": "sell",
+        "qty": "0.0054993780614964745642239515055605660813850956041856",
+        "delta_usdt": "327.93",
+        "exec_mode": "MAKER_CHASE",
+        "is_reduce": false,
+        "strategy_id": "carry_3_spot_swap",
+        "note": "open_swap_hedge"
+      },
+      {
+        "inst_id": "DOGE-USDT",
+        "side": "buy",
+        "qty": "5610.0084817642069550466497031382527565733672603902",
+        "delta_usdt": "330.71",
+        "exec_mode": "MAKER_CHASE",
+        "is_reduce": false,
+        "strategy_id": "carry_3_spot_swap",
+        "note": "open_spot_first"
+      },
+      {
+        "inst_id": "DOGE-USDT-SWAP",
+        "side": "sell",
+        "qty": "5610.0084817642069550466497031382527565733672603902",
+        "delta_usdt": "330.28",
+        "exec_mode": "MAKER_CHASE",
+        "is_reduce": false,
+        "strategy_id": "carry_3_spot_swap",
+        "note": "open_swap_hedge"
+      },
+      {
+        "inst_id": "LINK-USDT",
+        "side": "buy",
+        "qty": "37.121195102774345726159721442210490845782320566101",
+        "delta_usdt": "330.49",
+        "exec_mode": "MAKER_CHASE",
+        "is_reduce": false,
+        "strategy_id": "carry_3_spot_swap",
+        "note": "open_spot_first"
+      },
+      {
+        "inst_id": "LINK-USDT-SWAP",
+        "side": "sell",
+        "qty": "37.121195102774345726159721442210490845782320566101",
+        "delta_usdt": "330.27",
+        "exec_mode": "MAKER_CHASE",
+        "is_reduce": false,
+        "strategy_id": "carry_3_spot_swap",
+        "note": "open_swap_hedge"
+      }
+    ],
+    "executed_orders": [],
+    "skipped": [],
+    "quant_notes": [],
+    "alerts": [],
+    "new_funding_bills": 3,
+    "equity_after_usdt": "4955.19"
+  },
+  "preflight_after": {
+    "equity_usdt": "4955.14",
+    "open_positions_count": 0,
+    "pending_orders_count": 0
+  }
+}

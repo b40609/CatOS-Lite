@@ -1,4 +1,4 @@
-/** Typed API client for standalone CatOS-Lite v3 backend (/api/lite/*). */
+/** Typed API client for standalone CatOS-Lite v4 / Phase 1 Cut 2 backend (/api/lite/*). */
 
 export interface PresetProfile {
   id: 'steady' | 'recommended' | 'aggressive' | string;
@@ -355,11 +355,154 @@ export interface BacktestResponse {
   }>;
 }
 
+export interface OptimizeCell {
+  xi: number;
+  yi: number;
+  x_val: string;
+  y_val: string;
+  total_return_pct: string;
+  cagr_pct: string;
+  max_drawdown_pct: string;
+  sharpe: string;
+  plateau_sharpe: string;
+  in_sample_return_pct: string;
+  out_of_sample_return_pct: string;
+  trades_count: number;
+  is_spike: boolean;
+  oos_pass: boolean;
+  qualified: boolean;
+}
+
+export interface OptimizeResponse {
+  strategy_id: string;
+  strategy_label: string;
+  data_source: string;
+  data_source_label: string;
+  lookback_days: number;
+  x_param: string;
+  x_values: string[];
+  y_param: string;
+  y_values: string[];
+  qualified_count: number;
+  total_cells: number;
+  verdict_note: string;
+  best_cell: OptimizeCell;
+  draft_patch: Record<string, string>;
+  cells: OptimizeCell[];
+}
+
+export interface FolderStrategyItem {
+  folder: string;
+  strategy_id: string;
+  version: string;
+  description: string;
+  manifest_sha256: string;
+  source_sha256: string;
+  static_ok: boolean;
+  approved: boolean;
+  approval_id: string;
+  hash_changed: boolean;
+  status_note: string;
+}
+
+export interface StrategyVerifyResponse {
+  folder: string;
+  strategy_id: string;
+  version: string;
+  manifest_sha256: string;
+  source_sha256: string;
+  static_ok: boolean;
+  restart_consistent: boolean;
+  verifiable: boolean;
+  lookback_bars?: number;
+  bars_compared: number;
+  mismatch_count: number;
+  sample_signals?: string[];
+  issues: string[];
+  verified_at_utc?: string;
+}
+
+export interface DemoHistory {
+  orders: Array<{
+    cl_ord_id: string;
+    ts_utc: string;
+    inst_id: string;
+    side: string;
+    order_type: string;
+    filled_qty: string;
+    avg_px: string;
+    fee_usdt: string;
+    state: string;
+    reason: string;
+    tag: string;
+  }>;
+  funding_bills: Array<{
+    bill_id: string;
+    ts_ms: number;
+    inst_id: string;
+    ccy: string;
+    pnl: string;
+    bal_chg: string;
+    fee: string;
+  }>;
+  total_funding_reconciled_usdt: string;
+  events: Array<{
+    id: number;
+    ts_utc: string;
+    level: string;
+    title: string;
+  }>;
+}
+
+export interface DemoStatusResponse {
+  connected: boolean;
+  detail?: string;
+  connection?: {
+    credentials_file: string;
+    sets_found: number;
+    selected_set: number;
+    note: string;
+    account_config: {
+      label: string;
+      acctLv: string;
+      posMode: string;
+      perm: string;
+      uid: string;
+    };
+  };
+  preflight?: {
+    ready_to_trade: boolean;
+    blockers: string[];
+    warnings: string[];
+    equity_usdt: string;
+    usdt_avail: string;
+    open_positions_count: number;
+    open_positions: Array<{
+      inst_id: string;
+      base_qty: string;
+      mark_px: string;
+      notional_usdt: string;
+    }>;
+    pending_orders_count: number;
+    carry_feasibility: Array<{
+      pair: string;
+      target_usdt: string;
+      spot_qty: string;
+      swap_contracts: string;
+      actual_notional_usdt: string;
+      feasible: boolean;
+      note: string;
+    }>;
+    checked_at_utc: string;
+  };
+  history: DemoHistory;
+}
+
 export interface ExtensionsResponse {
   environments: Array<{
     id: 'paper' | 'demo' | 'live';
     name: string;
-    status: 'active' | 'disabled_cut2' | 'hard_locked';
+    status: 'active' | 'ready' | 'needs_key' | 'disabled_cut2' | 'hard_locked';
     needs_api_key: boolean;
     private_requests_allowed: boolean;
     summary?: string;
@@ -369,18 +512,11 @@ export interface ExtensionsResponse {
     id: string;
     title: string;
     detail: string;
-    status: 'paper_verified' | 'pending_cut2';
+    status: 'paper_verified' | 'cut2_ready' | 'pending_cut2';
   }>;
-  folder_strategies: Array<{
-    folder: string;
-    strategy_id: string;
-    version: string;
-    description: string;
-    manifest_sha256: string;
-    source_sha256: string;
-    static_ok: boolean;
-    status_note: string;
-  }>;
+  demo_history?: DemoHistory;
+  folder_strategies: FolderStrategyItem[];
+  approval_chain_ok?: boolean;
   agent_mcp: {
     strategies_dir: string;
     stdio_command: string;
@@ -470,6 +606,53 @@ export const liteApi = {
     requestJson<BacktestResponse>('/api/lite/backtest/run', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  runOptimize: (body: {
+    strategy_id: string;
+    initial_capital_usdt: string;
+    lookback_days: number;
+    fee_bps: string;
+  }) =>
+    requestJson<OptimizeResponse>('/api/lite/backtest/optimize', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  verifyFolderStrategy: (folder: string) =>
+    requestJson<StrategyVerifyResponse>(`/api/lite/strategies/folder/${encodeURIComponent(folder)}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  approveFolderStrategy: (folder: string, confirm_text: string, operator_note = '') =>
+    requestJson<{ ok: boolean; approval: Record<string, unknown>; folder_strategies: FolderStrategyItem[] }>(
+      `/api/lite/strategies/folder/${encodeURIComponent(folder)}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ confirm_text, operator_note }),
+      }
+    ),
+  revokeFolderStrategy: (approval_id: string, confirm_text: string, reason = 'operator_ui_revoke') =>
+    requestJson<{ ok: boolean; folder_strategies: FolderStrategyItem[] }>(
+      `/api/lite/strategies/folder/${encodeURIComponent(approval_id)}/revoke`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ confirm_text, reason }),
+      }
+    ),
+  demoStatus: () => requestJson<DemoStatusResponse>('/api/lite/demo/status'),
+  demoTestRoundtrip: (inst_id = 'DOGE-USDT-SWAP') =>
+    requestJson<{ result: Record<string, unknown>; history: DemoHistory }>('/api/lite/demo/test-roundtrip', {
+      method: 'POST',
+      body: JSON.stringify({ inst_id }),
+    }),
+  demoRebalance: (dry_run: boolean, confirm_text = '') =>
+    requestJson<{ rebalance: Record<string, unknown>; history: DemoHistory }>('/api/lite/demo/rebalance', {
+      method: 'POST',
+      body: JSON.stringify({ dry_run, confirm_text }),
+    }),
+  demoFlatten: (confirm_text: string, reason = 'operator_demo_flatten') =>
+    requestJson<{ flatten: Record<string, unknown>; history: DemoHistory }>('/api/lite/demo/flatten', {
+      method: 'POST',
+      body: JSON.stringify({ confirm_text, reason }),
     }),
   extensions: () => requestJson<ExtensionsResponse>('/api/lite/extensions'),
 };

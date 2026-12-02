@@ -224,11 +224,22 @@ def reconcile_targets(
             else:
                 target_map[t.inst_id] = t
 
-        # Separate paired spot+swap carry legs from directional/cross-sectional swap legs
+        # Separate PURE paired spot+swap carry legs (no directional overlap on the swap leg)
+        # When a carry coin's SWAP leg ALSO has directional exposure, keep SPOT+SWAP on the
+        # single-writer net path so the exact merged net target (carry + directional) is executed!
         carry_coins: set[str] = set()
         for sym, t in target_map.items():
             if not sym.endswith("-SWAP") and f"{sym}-SWAP" in target_map and "carry" in t.strategy_id:
-                carry_coins.add(sym.split("-")[0])
+                sw_t = target_map[f"{sym}-SWAP"]
+                sp_n = t.target_notional_usdt
+                sw_n = sw_t.target_notional_usdt
+                pure_hedge = (
+                    "+" not in sw_t.strategy_id
+                    and sw_n <= ZERO
+                    and abs(sp_n + sw_n) <= max(D("10"), abs(sp_n) * D("0.05"))
+                )
+                if pure_hedge:
+                    carry_coins.add(sym.split("-")[0])
 
         # 3. Build directional/portfolio planned orders (reduce first, then increase)
         reduces: list[PlannedOrder] = []

@@ -10,6 +10,8 @@ import {
 
 interface StrategiesPageProps {
   data: StrategiesResponse | null;
+  pendingDraft?: Record<string, string> | null;
+  onDraftConsumed?: () => void;
   onApplied: (msg: string) => void;
   onError: (msg: string) => void;
 }
@@ -46,7 +48,13 @@ function hasValidNumbers(cfg: LitePortfolioConfig): boolean {
   return fields.every((v) => v !== '' && Number.isFinite(Number(v)));
 }
 
-export const StrategiesPage: React.FC<StrategiesPageProps> = ({ data, onApplied, onError }) => {
+export const StrategiesPage: React.FC<StrategiesPageProps> = ({
+  data,
+  pendingDraft,
+  onDraftConsumed,
+  onApplied,
+  onError,
+}) => {
   const [draft, setDraft] = useState<LitePortfolioConfig | null>(null);
   const [preview, setPreview] = useState<ConfigPreviewResponse | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -54,10 +62,21 @@ export const StrategiesPage: React.FC<StrategiesPageProps> = ({ data, onApplied,
 
   useEffect(() => {
     if (data) {
-      setDraft(data.config);
-      setPreview(data.preview);
+      if (pendingDraft) {
+        const merged: LitePortfolioConfig = {
+          ...data.config,
+          preset_id: pendingDraft.preset_id ?? 'custom',
+          directional_multiplier: pendingDraft.directional_multiplier ?? data.config.directional_multiplier,
+        };
+        setDraft(merged);
+        void liteApi.previewConfig(buildPatch(merged)).then(setPreview).catch(() => {});
+        onDraftConsumed?.();
+      } else {
+        setDraft(data.config);
+        setPreview(data.preview);
+      }
     }
-  }, [data]);
+  }, [data, pendingDraft, onDraftConsumed]);
 
   const runPreview = async (next: LitePortfolioConfig) => {
     setDraft(next);
