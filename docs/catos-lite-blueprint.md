@@ -48,6 +48,8 @@
 - **Phase 1 第一刀 v3（已交付並推送至公開 Repo `b40609/CatOS-Lite`，純 Paper／介面／壓測引擎、未經獨立驗收）**：
   - 獨立精簡後端 `catos_lite/`（僅 5 個 Python 套件依賴，零匯入完整版 `catos/`）＋ 獨立精簡 5 頁前端 `frontend/`（126 個套件，零完整版 Pro 頁面依賴）＋ 5 個官方教學策略夾 `strategies/`。
   - 驗證：後端 14 項測試通過、前端 `typecheck` 0 錯、`check:tokens OK`、`vite build` 成功（JS 78.17 kB）、真瀏覽器桌機 Chromium `1280×800` 與手機 WebKit `390×844` 全 5 頁互動＋4,961 U 冷重啟恢復對帳全過（0 錯、0px 溢位、手機輸入框 16px、底部導覽 56px）。
-- **Phase 1 第二刀（待開工，涉及金流執行層必經跨家獨立驗收）**：
-  - 實作 `catos_lite/okx_demo_broker.py`，接通已騰空之 OKX Demo 金鑰（`catOSv1_Demo`，`4,961.14 USDT`，單向持倉、無提幣權限），強制 `x-simulated-trading: 1`、小帳戶 `ctVal/lotSz/minSz` 向下取整、`Maker-Chase` 追價截止與未知單不重送、雙腿成對縮倉保護、真實資金費逐筆對帳，跑完 48 小時 6 大阻斷級清單與跨家獨立驗收。
-  - 補齊第 4 頁「參數優化與 3×3 鄰近高原檢驗」及第 5 頁「Agent 策略重啟一致性驗證 → 本人確認核准上線」寫入流水線。
+- **Phase 1 第二刀（已交付並通過 Claude Opus 5.5 `xhigh` 兩輪跨家獨立驗收 `PASS WITH OBSERVATIONS`，0 P0 / 0 P1 / 3 P2 觀察；程式碼定版於 `f2045a7`）**：
+  - 實作 `catos_lite/okx_demo_broker.py`（強制 `x-simulated-trading: 1`、Live 硬鎖、SPOT 市價 `tgtCcy="base_ccy"`、`ctVal/lotSz/minSz` 向下取整零雙重掉張、持久化台北日 `-20%` 日損鎖存、`50004`/5xx 回查不盲重送、撤單未進終態停機、壓測等比例縮放且永放行減倉、合成／過期訊號硬門禁與公開 `1Dutc` 即時刷新、真實資金費帳單分頁與全表加總對帳），並已在真實 OKX Demo `catOSv1_Demo`（`4,955.14 U`）實機通過最小 1 張 DOGE 開平歸零與即時 `2026-12-02` Dry-Run 調倉。
+  - 實作 `catos_lite/optimizer.py`（70/30 IS/OOS 3×3 鄰近高原優化，僅產出待套用草稿）與 `catos_lite/strategy_approval.py`（白名單 AST 檢核＋清空環境變數之獨立子行程冷重啟一致性雙跑驗證＋雜湊鏈本人核准帳本），全面接通前端第 4 頁與第 5 頁。
+  - 跨家獨立驗收歸檔：第 1 輪 `FAIL`（抓出 4 項真實 P1 與 7 項 P2）[round1-opus.md](reports/2026-12-02-catos-lite-cut2-verify-round1-opus.md) → 全部修補並加回歸測試（24 項全過）→ 第 2 輪 **`PASS WITH OBSERVATIONS`**（4 項 P1 全閉合、0 新 P1、`fs_guard` 28 檔 0 變動）[round2-opus.md](reports/2026-12-02-catos-lite-cut2-verify-round2-opus.md)。
+  - 待後續視 48 小時掛跑排程收斂之 3 項 P2 觀察：Demo 日損鎖存人工解除（re-arm）入口、AST 封鎖 `collections._sys`/`typing.sys` 屬性與即時刷新連續性防缺口檢查。
