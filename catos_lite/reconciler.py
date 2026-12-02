@@ -123,8 +123,9 @@ def _execute_maker_chase(
         if m_res.state not in ("CANCELED", "REJECTED"):
             c_res = broker.cancel_order(inst_id=inst_id, cl_ord_id=cl_m)
             orders.append(c_res)
-            if c_res.state == "UNKNOWN":
-                return orders, True, f"unknown_cancel:{inst_id}:{cl_m}"
+            # P2-2 FIX: Cancel MUST reach confirmed terminal state (FILLED/CANCELED/REJECTED) before chase!
+            if c_res.state not in ("FILLED", "CANCELED", "REJECTED"):
+                return orders, True, f"unconfirmed_cancel:{c_res.state}:{inst_id}:{cl_m}"
             final_filled = c_res.filled_qty
         else:
             final_filled = m_res.filled_qty

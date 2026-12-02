@@ -574,7 +574,7 @@ export const ConnectionsExtensionsPage: React.FC<ConnectionsExtensionsPageProps>
           <div className="flex items-start gap-2 text-t1 text-muted-foreground pt-1">
             <Lock className="w-3.5 h-3.5 text-warn shrink-0 mt-0.5" />
             <span>
-              候選策略於無網路、無憑證沙盒執行驗證；所有核准與撤銷紀錄均採 SHA256 雜湊鏈保存，代理不得代按確認。
+              候選策略於清空敏感環境變數之獨立子行程驗證（採白名單 AST 檢核）；核准紀錄以 SHA256 雜湊鏈保存且目前僅作策略簽章紀錄，Demo 調倉執行限四大內建實證策略。
             </span>
           </div>
         </section>

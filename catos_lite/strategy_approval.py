@@ -1,94 +1,56 @@
-"""Isolated AI Agent Strategy Verifier (AST + Cold-Restart Consistency) & Hash-Chained Approval Ledger.
+"""Isolated AI Agent Strategy Verifier (Allowlist AST + Subprocess Cold-Restart Check) & Approval Ledger.
 
-Enforces CatOS INVARIANTS P1 & operator-only approval boundaries:
-  1. Static AST audit blocks network/OS/subprocess/file/eval/float() calls in strategies/<folder>/*.py.
-  2. Cold-restart consistency verification runs each strategy twice on closed historical bars:
-     - Run A: uninterrupted across (lookback + 40) bars.
-     - Run B: destroys & recreates the strategy instance mid-way, feeds ONLY the trailing
-       `lookback` closed bars to warm up, then feeds the remaining bars.
-     - Passes ONLY if every post-restart bar produces bit-identical Decimal outputs.
-  3. Candidate strategies run inside a pure-Decimal compatibility shim (`Strategy`, `Candle`,
-     `AccountView`) with ZERO import of full CatOS `catos.*` and ZERO access to broker credentials.
-  4. Hash-chained append-only approval ledger (`outputs/strategy-approvals/approvals.jsonl`)
-     requires explicit human confirmation text ("核准策略" / "撤銷核准") and binds every
-     approval to exact `manifest_sha256` + `source_sha256` + verified restart check.
+Hardened per Opus 5.5 xhigh verification Round 1 (P2-6):
+  1. Static AST audit uses a STRICT IMPORT ALLOWLIST (`collections`, `decimal`, `math`,
+     `typing`, `dataclasses`, `catos.research`) and blocks dunder escapes (`__builtins__`,
+     `__float__`, `__subclasses__`, etc.), `getattr`/`globals`/`locals`/`eval`/`exec`/`open`/`float`.
+  2. Candidate strategy code is NEVER loaded via `exec_module` inside the FastAPI server process:
+     cold-restart consistency runs in a dedicated child Python subprocess with scrubbed env vars.
+     (Note: this is a process-isolated verifier, NOT an OS/kernel container sandbox.)
+  3. Hash-chained append-only approval ledger (`approvals.jsonl`) requires explicit human
+     confirmation text ("核准策略" / "撤銷核准") and binds every approval to exact SHA256 hashes.
 """
 
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Context, Decimal, FloatOperation, ROUND_HALF_EVEN, localcontext
+from decimal import Decimal
 import hashlib
-import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import threading
-import types
 from typing import Any
 
 from .ledger import MarketSeriesStore
 
 D = Decimal
 ZERO = D("0")
-ACCOUNTING_CTX = Context(prec=50, rounding=ROUND_HALF_EVEN, Emin=-99, Emax=99)
-ACCOUNTING_CTX.traps[FloatOperation] = True
 
-FORBIDDEN_IMPORTS = frozenset(
+ALLOWED_ROOT_IMPORTS = frozenset({"collections", "decimal", "math", "typing", "dataclasses", "catos", "__future__"})
+FORBIDDEN_CALLS = frozenset(
     {
-        "requests",
-        "urllib",
-        "http",
-        "socket",
-        "subprocess",
-        "os",
-        "sys",
-        "pathlib",
-        "shutil",
-        "ctypes",
-        "importlib",
-        "pickle",
-        "sqlite3",
-        "ftplib",
-        "smtplib",
-        "webbrowser",
+        "eval",
+        "exec",
+        "compile",
+        "__import__",
+        "open",
+        "float",
+        "getattr",
+        "setattr",
+        "delattr",
+        "globals",
+        "locals",
+        "vars",
+        "breakpoint",
+        "input",
     }
 )
-FORBIDDEN_CALLS = frozenset({"eval", "exec", "compile", "__import__", "open", "float"})
+FORBIDDEN_NAMES = frozenset({"__builtins__", "__loader__", "__spec__", "__import__", "builtins"})
 _APPROVAL_LOCK = threading.RLock()
-
-
-@dataclass(frozen=True)
-class LiteCandle:
-    open_time_ms: int
-    open: Decimal
-    high: Decimal
-    low: Decimal
-    close: Decimal
-    volume: Decimal = ZERO
-
-
-@dataclass(frozen=True)
-class LiteAccountView:
-    equity: Decimal
-    position: Decimal
-    cash: Decimal = ZERO
-
-
-class LiteStrategyBase:
-    """Minimal compatibility base class matching strategies/<id>/strategy.py interface."""
-
-    def update_indicators(self, bar: LiteCandle) -> None:
-        raise NotImplementedError
-
-    @property
-    def ready(self) -> bool:
-        return True
-
-    def on_bar(self, bar: LiteCandle, account: LiteAccountView) -> Decimal | None:
-        raise NotImplementedError
 
 
 def _now_utc_iso() -> str:
@@ -96,7 +58,7 @@ def _now_utc_iso() -> str:
 
 
 def _ast_static_audit(src_text: str) -> list[str]:
-    """Inspect strategy AST for disallowed network/system/float operations."""
+    """Strict allowlist AST audit blocking arbitrary imports, dunder escapes, and float()."""
     issues: list[str] = []
     try:
         tree = ast.parse(src_text)
@@ -107,16 +69,26 @@ def _ast_static_audit(src_text: str) -> list[str]:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 root_mod = alias.name.split(".")[0]
-                if root_mod in FORBIDDEN_IMPORTS:
-                    issues.append(f"禁止匯入模組：{alias.name}（第 {node.lineno} 行）")
+                if root_mod not in ALLOWED_ROOT_IMPORTS:
+                    issues.append(f"不在允許白名單內的匯入：{alias.name}（第 {node.lineno} 行）")
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
             root_mod = mod.split(".")[0]
-            if root_mod in FORBIDDEN_IMPORTS:
-                issues.append(f"禁止匯入模組：{mod}（第 {node.lineno} 行）")
+            if root_mod not in ALLOWED_ROOT_IMPORTS:
+                issues.append(f"不在允許白名單內的匯入：{mod}（第 {node.lineno} 行）")
+            elif root_mod == "catos" and mod != "catos.research":
+                issues.append(f"僅允許匯入 catos.research 介面，禁止：{mod}（第 {node.lineno} 行）")
+        elif isinstance(node, ast.Name):
+            if node.id in FORBIDDEN_NAMES:
+                issues.append(f"禁止存取敏感名稱：{node.id}（第 {node.lineno} 行）")
+        elif isinstance(node, ast.Attribute):
+            if node.attr.startswith("__") and node.attr.endswith("__"):
+                issues.append(f"禁止存取雙底線魔術屬性：.{node.attr}（第 {node.lineno} 行）")
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in FORBIDDEN_CALLS:
                 issues.append(f"禁止呼叫 {node.func.id}()（第 {node.lineno} 行；金融策略僅允許 Decimal）")
+            elif isinstance(node.func, ast.Attribute) and node.func.attr in FORBIDDEN_CALLS:
+                issues.append(f"禁止呼叫 .{node.func.attr}()（第 {node.lineno} 行）")
     return issues
 
 
@@ -161,48 +133,112 @@ def _build_default_params(manifest: dict[str, Any]) -> tuple[dict[str, Any], int
     return params, lookback
 
 
-def _instantiate_sandboxed_strategy(src_file: Path, entry_name: str, params: dict[str, Any]):
-    """Load candidate strategy using an isolated pure-Decimal shim for `catos.research` (zero real catos import)."""
-    # Preserve and restore sys.modules cleanly so zero full-CatOS coupling is introduced
-    saved_catos = sys.modules.get("catos")
-    saved_research = sys.modules.get("catos.research")
-    shim_pkg = types.ModuleType("catos")
-    shim_res = types.ModuleType("catos.research")
-    shim_res.Candle = LiteCandle  # type: ignore[attr-defined]
-    shim_res.AccountView = LiteAccountView  # type: ignore[attr-defined]
-    shim_res.Strategy = LiteStrategyBase  # type: ignore[attr-defined]
-    shim_pkg.research = shim_res  # type: ignore[attr-defined]
+# Isolated child runner executed in a separate subprocess with scrubbed environment variables
+_SUBPROCESS_RUNNER = r"""
+import importlib.util, inspect, json, sys, types
+from dataclasses import dataclass
+from decimal import Context, Decimal, FloatOperation, ROUND_HALF_EVEN, localcontext
 
-    sys.modules["catos"] = shim_pkg
-    sys.modules["catos.research"] = shim_res
-    try:
-        mod_name = f"_catos_lite_sandbox_{hashlib.sha256(str(src_file).encode()).hexdigest()[:12]}"
-        spec = importlib.util.spec_from_file_location(mod_name, str(src_file))
-        if spec is None or spec.loader is None:
-            raise RuntimeError("無法載入策略模組規格")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        cls_name = entry_name.split(":")[-1]
-        cls = getattr(module, cls_name, None)
-        if cls is None or not isinstance(cls, type):
-            raise RuntimeError(f"找不到策略入口類別：{cls_name}")
-        # Pass manifest defaults + quantity=Decimal("10") if accepted
-        import inspect
+D = Decimal
+ZERO = D("0")
+CTX = Context(prec=50, rounding=ROUND_HALF_EVEN, Emin=-99, Emax=99)
+CTX.traps[FloatOperation] = True
 
-        sig = inspect.signature(cls.__init__)
-        init_kwargs = {k: v for k, v in params.items() if k in sig.parameters}
-        if "quantity" in sig.parameters and "quantity" not in init_kwargs:
-            init_kwargs["quantity"] = D("10")
-        return cls, init_kwargs
-    finally:
-        if saved_catos is None:
-            sys.modules.pop("catos", None)
-        else:
-            sys.modules["catos"] = saved_catos
-        if saved_research is None:
-            sys.modules.pop("catos.research", None)
-        else:
-            sys.modules["catos.research"] = saved_research
+@dataclass(frozen=True)
+class LiteCandle:
+    open_time_ms: int
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal = ZERO
+
+@dataclass(frozen=True)
+class LiteAccountView:
+    equity: Decimal
+    position: Decimal
+    cash: Decimal = ZERO
+
+class LiteStrategyBase:
+    def update_indicators(self, bar): raise NotImplementedError
+    @property
+    def ready(self): return True
+    def on_bar(self, bar, account): raise NotImplementedError
+
+payload = json.loads(sys.stdin.read())
+src_file = payload["src_file"]
+entry_name = payload["entry_name"]
+params = payload["params"]
+lookback = int(payload["lookback"])
+raw_candles = payload["candles"]
+
+shim_pkg = types.ModuleType("catos")
+shim_res = types.ModuleType("catos.research")
+shim_res.Candle = LiteCandle
+shim_res.AccountView = LiteAccountView
+shim_res.Strategy = LiteStrategyBase
+shim_pkg.research = shim_res
+sys.modules["catos"] = shim_pkg
+sys.modules["catos.research"] = shim_res
+
+spec = importlib.util.spec_from_file_location("_catos_lite_isolated_strat", src_file)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+cls = getattr(mod, entry_name.split(":")[-1], None)
+if cls is None or not isinstance(cls, type):
+    raise RuntimeError(f"找不到策略入口類別：{entry_name}")
+
+sig = inspect.signature(cls.__init__)
+init_kwargs = {k: v for k, v in params.items() if k in sig.parameters}
+if "quantity" in sig.parameters and "quantity" not in init_kwargs:
+    init_kwargs["quantity"] = D("10")
+
+candles = [LiteCandle(c[0], D(c[1]), D(c[2]), D(c[3]), D(c[4]), ZERO) for c in raw_candles]
+restart_idx = lookback + 20
+mismatches = []
+sample_signals = []
+
+with localcontext(CTX):
+    inst_a = cls(**init_kwargs)
+    pos_a = ZERO
+    outputs_a = {}
+    pos_before = {}
+    for i, bar in enumerate(candles):
+        inst_a.update_indicators(bar)
+        if i >= restart_idx:
+            pos_before[i] = pos_a
+        if inst_a.ready:
+            out = inst_a.on_bar(bar, LiteAccountView(equity=D("5000"), position=pos_a, cash=D("5000")))
+            if out is not None and not isinstance(out, Decimal):
+                raise TypeError(f"策略輸出必須是 Decimal 或 None，收到 {type(out).__name__}")
+            if i >= restart_idx:
+                outputs_a[i] = out
+            if out is not None:
+                pos_a = out
+
+    inst_b = cls(**init_kwargs)
+    for wb in candles[restart_idx - lookback : restart_idx]:
+        inst_b.update_indicators(wb)
+    pos_b = pos_before.get(restart_idx, ZERO)
+    for i in range(restart_idx, len(candles)):
+        bar = candles[i]
+        inst_b.update_indicators(bar)
+        out_b = inst_b.on_bar(bar, LiteAccountView(equity=D("5000"), position=pos_b, cash=D("5000"))) if inst_b.ready else None
+        out_a = outputs_a.get(i)
+        if out_a != out_b:
+            mismatches.append({"bar_offset": i - restart_idx, "continuous": str(out_a), "restarted": str(out_b)})
+        if out_b is not None:
+            pos_b = out_b
+            if len(sample_signals) < 5:
+                sample_signals.append(f"bar+{i - restart_idx} -> {out_b}")
+
+print(json.dumps({
+    "bars_compared": len(candles) - restart_idx,
+    "mismatches": mismatches[:5],
+    "mismatch_count": len(mismatches),
+    "sample_signals": sample_signals,
+}, ensure_ascii=False))
+"""
 
 
 def verify_folder_strategy(
@@ -210,8 +246,7 @@ def verify_folder_strategy(
     folder_name: str,
     market_store: MarketSeriesStore,
 ) -> dict[str, Any]:
-    """Run full static AST check + two-pass cold-restart bit-identical consistency verification."""
-    # Guard against path traversal
+    """Run strict allowlist AST check + isolated-subprocess two-pass cold-restart verification."""
     if "/" in folder_name or "\\" in folder_name or ".." in folder_name:
         raise ValueError("非法策略資料夾名稱")
     strat_dir = (project_root / "strategies" / folder_name).resolve()
@@ -260,7 +295,6 @@ def verify_folder_strategy(
             "mismatch_count": 0,
         }
 
-    # Prepare closed BTC daily candles for deterministic restart test
     raw_bars = market_store.daily_bars.get("BTC-USDT-SWAP", [])
     params, lookback = _build_default_params(manifest)
     need_bars = lookback + 40
@@ -279,14 +313,39 @@ def verify_folder_strategy(
             "mismatch_count": 0,
         }
 
-    candles = [
-        LiteCandle(b.open_time_ms, b.open, b.high, b.low, b.close, ZERO)
+    candles_wire = [
+        [b.open_time_ms, str(b.open), str(b.high), str(b.low), str(b.close)]
         for b in raw_bars[-need_bars:]
     ]
+    wire_in = json.dumps(
+        {
+            "src_file": str(src_file),
+            "entry_name": entry_name,
+            "params": params,
+            "lookback": lookback,
+            "candles": candles_wire,
+        },
+        ensure_ascii=False,
+    )
+    # Scrubbed subprocess env: strip credential/API env vars so candidate code never sees them
+    safe_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "PYTHONUTF8", "COMSPEC")
+    }
+    safe_env["PYTHONUTF8"] = "1"
 
     try:
-        cls, init_kwargs = _instantiate_sandboxed_strategy(src_file, entry_name, params)
-    except Exception as exc:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", _SUBPROCESS_RUNNER],
+            input=wire_in,
+            text=True,
+            capture_output=True,
+            timeout=15,
+            env=safe_env,
+            cwd=str(strat_dir),
+        )
+    except subprocess.TimeoutExpired:
         return {
             "folder": folder_name,
             "strategy_id": sid,
@@ -296,59 +355,14 @@ def verify_folder_strategy(
             "static_ok": True,
             "restart_consistent": False,
             "verifiable": False,
-            "issues": [f"策略類別載入失敗：{exc}"],
+            "issues": ["隔離子行程執行逾時（超過 15 秒）"],
             "bars_compared": 0,
             "mismatch_count": 0,
         }
 
-    restart_idx = lookback + 20  # Mid-run cold restart point
-    mismatches: list[dict[str, Any]] = []
-    sample_signals: list[str] = []
-
-    try:
-        with localcontext(ACCOUNTING_CTX):
-            # Run A: continuous run across all bars
-            inst_a = cls(**init_kwargs)
-            pos_a = ZERO
-            outputs_a: dict[int, Decimal | None] = {}
-            pos_before_bar: dict[int, Decimal] = {}
-            for i, bar in enumerate(candles):
-                inst_a.update_indicators(bar)
-                if i >= restart_idx:
-                    pos_before_bar[i] = pos_a
-                if inst_a.ready:
-                    out = inst_a.on_bar(bar, LiteAccountView(equity=D("5000"), position=pos_a, cash=D("5000")))
-                    if out is not None and not isinstance(out, Decimal):
-                        raise TypeError(f"策略輸出必須是 Decimal 或 None，收到 {type(out).__name__}")
-                    if i >= restart_idx:
-                        outputs_a[i] = out
-                    if out is not None:
-                        pos_a = out
-
-            # Run B: cold restart at restart_idx, fed ONLY trailing `lookback` closed bars before restart_idx!
-            inst_b = cls(**init_kwargs)
-            for warm_bar in candles[restart_idx - lookback : restart_idx]:
-                inst_b.update_indicators(warm_bar)
-
-            pos_b = pos_before_bar.get(restart_idx, ZERO)
-            for i in range(restart_idx, len(candles)):
-                bar = candles[i]
-                inst_b.update_indicators(bar)
-                out_b = inst_b.on_bar(bar, LiteAccountView(equity=D("5000"), position=pos_b, cash=D("5000"))) if inst_b.ready else None
-                out_a = outputs_a.get(i)
-                if out_a != out_b:
-                    mismatches.append(
-                        {
-                            "bar_offset": i - restart_idx,
-                            "continuous": str(out_a),
-                            "restarted": str(out_b),
-                        }
-                    )
-                if out_b is not None:
-                    pos_b = out_b
-                    if len(sample_signals) < 5:
-                        sample_signals.append(f"bar+{i - restart_idx} -> {out_b}")
-    except Exception as exc:
+    if proc.returncode != 0:
+        err_tail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        msg = err_tail[-1] if err_tail else f"exit code {proc.returncode}"
         return {
             "folder": folder_name,
             "strategy_id": sid,
@@ -358,13 +372,15 @@ def verify_folder_strategy(
             "static_ok": True,
             "restart_consistent": False,
             "verifiable": False,
-            "issues": [f"沙盒執行例外：{type(exc).__name__}: {exc}"],
+            "issues": [f"隔離子行程驗證失敗：{msg}"],
             "bars_compared": 0,
             "mismatch_count": 0,
         }
 
-    bars_compared = len(candles) - restart_idx
-    consistent = len(mismatches) == 0
+    res = json.loads(proc.stdout.strip())
+    bars_compared = int(res["bars_compared"])
+    mismatch_count = int(res["mismatch_count"])
+    consistent = mismatch_count == 0
     return {
         "folder": folder_name,
         "strategy_id": sid,
@@ -376,10 +392,10 @@ def verify_folder_strategy(
         "verifiable": consistent,
         "lookback_bars": lookback,
         "bars_compared": bars_compared,
-        "mismatch_count": len(mismatches),
-        "mismatches": mismatches[:5],
-        "sample_signals": sample_signals,
-        "issues": [] if consistent else [f"冷重啟後 {len(mismatches)}/{bars_compared} 根輸出不一致，違反無狀態重啟原則"],
+        "mismatch_count": mismatch_count,
+        "mismatches": res.get("mismatches", []),
+        "sample_signals": res.get("sample_signals", []),
+        "issues": [] if consistent else [f"冷重啟後 {mismatch_count}/{bars_compared} 根輸出不一致，違反無狀態重啟原則"],
         "verified_at_utc": _now_utc_iso(),
     }
 
@@ -417,7 +433,6 @@ class StrategyApprovalLedger:
             return records, chain_ok
 
     def active_approvals(self) -> tuple[dict[str, dict[str, Any]], bool]:
-        """Return currently active approvals indexed by folder name + hash-chain integrity flag."""
         records, chain_ok = self.load_records()
         active_by_id: dict[str, dict[str, Any]] = {}
         for r in records:
@@ -441,7 +456,7 @@ class StrategyApprovalLedger:
         if confirm_text.strip() != "核准策略":
             raise ValueError("請正確輸入「核准策略」四字，由使用者本人完成確認。")
         if not verification.get("static_ok") or not verification.get("restart_consistent"):
-            raise ValueError("該策略尚未通過靜態檢核與冷重啟一致性驗證，禁止核准。")
+            raise ValueError("該策略尚未通過白名單靜態檢核與冷重啟一致性驗證，禁止核准。")
 
         with _APPROVAL_LOCK:
             records, chain_ok = self.load_records()

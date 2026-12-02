@@ -32,10 +32,12 @@ from .okx_demo_broker import (
     DemoBrokerError,
     DemoExecutionStore,
     HttpSender,
+    check_market_signal_freshness,
     connect_okx_demo,
     execute_demo_rebalance,
     flatten_demo_account,
     preflight_demo_account,
+    refresh_market_snapshot_from_okx,
     resolve_credentials_path,
     run_demo_min_roundtrip_test,
 )
@@ -300,11 +302,16 @@ def create_lite_app(
 
     resolved_work = work_dir if work_dir is not None else (root / "outputs" / "catos-lite-ui")
     resolved_dist = dist_dir if dist_dir is not None else (root / "frontend" / "dist")
-    resolved_ks = (
-        external_kill_switch_path
-        if external_kill_switch_path is not None
-        else (root / "outputs" / "controls" / "kill-switch.jsonl")
-    )
+    # P2-5 FIX: Resolve shared Kill-Switch path (env -> sibling CatOS shared file -> local) and always pass path dynamically!
+    if external_kill_switch_path is not None:
+        resolved_ks = external_kill_switch_path
+    elif os.environ.get("CATOS_KILL_SWITCH"):
+        resolved_ks = Path(os.environ["CATOS_KILL_SWITCH"])
+    elif (root.parent / "CatOS" / "outputs" / "controls" / "kill-switch.jsonl").is_file():
+        resolved_ks = root.parent / "CatOS" / "outputs" / "controls" / "kill-switch.jsonl"
+    else:
+        resolved_ks = root / "outputs" / "controls" / "kill-switch.jsonl"
+
     if approvals_path is not None:
         resolved_approvals = approvals_path
     elif os.environ.get("CATOS_STRATEGY_APPROVALS"):
@@ -316,7 +323,7 @@ def create_lite_app(
     engine = LitePaperEngine(
         work_dir=resolved_work,
         market_store=market_store,
-        external_kill_switch_path=resolved_ks if resolved_ks.is_file() else None,
+        external_kill_switch_path=resolved_ks,
     )
     demo_store = DemoExecutionStore(resolved_work)
     approval_ledger = StrategyApprovalLedger(resolved_approvals)
@@ -541,12 +548,19 @@ def create_lite_app(
             try:
                 broker, conn_info = _connect_demo_from_config()
                 cfg = engine.get_config()
-                pf = preflight_demo_account(broker, cfg)
-                demo_store.sync_funding_bills(pf.get("recent_funding_bills", []))
+                pf = preflight_demo_account(broker, cfg, store=demo_store)
+                demo_store.sync_funding_bills(pf.get("all_fetched_funding_bills") or pf.get("recent_funding_bills", []))
+                snap = market_store.snapshot_at(len(market_store.common_days) - 1)
+                fresh_ok, fresh_msg = check_market_signal_freshness(snap)
+                pf_public = {k: v for k, v in pf.items() if k != "all_fetched_funding_bills"}
+                pf_public["signal_source"] = snap.get("source")
+                pf_public["signal_as_of_utc"] = snap.get("as_of_utc")
+                pf_public["signal_fresh"] = fresh_ok
+                pf_public["signal_fresh_note"] = fresh_msg
                 return {
                     "connected": True,
                     "connection": conn_info,
-                    "preflight": pf,
+                    "preflight": pf_public,
                     "history": demo_store.get_history(limit=25),
                 }
             except DemoBrokerError as exc:
@@ -568,7 +582,7 @@ def create_lite_app(
                     broker,
                     demo_store,
                     inst_id=req.inst_id,
-                    kill_switch_path=resolved_ks if resolved_ks.is_file() else None,
+                    kill_switch_path=resolved_ks,
                 )
                 return {"result": res, "history": demo_store.get_history(limit=25)}
             except DemoBrokerError as exc:
@@ -577,18 +591,22 @@ def create_lite_app(
     @app.post("/api/lite/demo/rebalance")
     def lite_demo_rebalance(req: DemoRebalanceRequest) -> dict[str, Any]:
         if not req.dry_run and req.confirm_text.strip() != "執行模擬盤調倉":
-            raise HTTPException(status_code=400, detail="送出真實 OKX Demo 委託前請正確輸入「執行模擬盤調倉」四字確認。")
+            raise HTTPException(status_code=400, detail="送出真實 OKX Demo 委託前請正確輸入「執行模擬盤調倉」確認。")
         with lock:
             try:
                 broker, _ = _connect_demo_from_config()
                 cfg = engine.get_config()
-                snap = market_store.snapshot_at(len(market_store.common_days) - 1)
+                # P1-4 FIX: Refresh closed 1Dutc candles from OKX public API when live & real archive present
+                if demo_sender is None and market_store.source == "okx_local_archive":
+                    snap = refresh_market_snapshot_from_okx(broker, market_store)
+                else:
+                    snap = market_store.snapshot_at(len(market_store.common_days) - 1)
                 res = execute_demo_rebalance(
                     broker,
                     demo_store,
                     config=cfg,
                     market_snap=snap,
-                    kill_switch_path=resolved_ks if resolved_ks.is_file() else None,
+                    kill_switch_path=resolved_ks,
                     dry_run=req.dry_run,
                 )
                 return {"rebalance": res, "history": demo_store.get_history(limit=25)}
