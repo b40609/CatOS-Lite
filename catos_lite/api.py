@@ -1,9 +1,9 @@
-"""Standalone FastAPI backend for CatOS Lite v2 (127.0.0.1 only, zero Pro-module dependency).
+"""Standalone FastAPI backend for CatOS-Lite v3 (127.0.0.1 only, zero Pro-module dependency).
 
-Can cold-start completely independently of catos/workspace_api.py and all 13 Pro pages.
+Can cold-start completely independently of full CatOS and all 13 Pro pages.
 Provides:
-  - Zero-key 1,000 U Paper overview, stepping, reset, and restart-reconciled ledger
-  - Pre-save real-time risk & 30%/40% stress preview + config persistence
+  - Zero-key any-capital (>= 100 U) cross-margin Paper overview, stepping, reset, and restart-reconciled ledger
+  - Pre-save real-time spot-illiquid cross-margin stress preview (30% / 40% / +100% squeeze) + 3 Astra-audited presets
   - Four separated trading/risk operator actions (pause / cancel / exit-one / flatten-all)
   - Fixed-parameter pure-Decimal backtest endpoint + verified strategy history cards
   - Read-only strategies/ folder scanner (SHA256 + manifest check) + AI Agent MCP guide
@@ -26,22 +26,23 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .backtest_lite import load_strategy_history_cards, run_fixed_param_backtest
+from .config import PRESET_PROFILES
 from .ledger import LitePaperEngine, MarketSeriesStore
 
 D = Decimal
-LITE_VERSION = "0.2.0-phase1-cut1"
+LITE_VERSION = "0.3.0-cross-anycap"
 
 DEMO_48H_CHECKLIST: list[dict[str, Any]] = [
     {
         "id": "D1",
-        "title": "U 本位逐倉空單跳漲保護（+30% / +50%）",
-        "detail": "驗證 240 U 空單配 120 U 保證金＋40 U 緩衝，在標記價跳升達門檻前成對雙腿縮倉，避免現貨獲利但空單先遭強平。",
+        "title": "全倉 USDT 活水池＋現貨賣不掉壓測與成對縮倉保護",
+        "detail": "驗證 acctLv=2 單幣全倉（tdMode=cross）下，套利現貨 20%＋方向 3.0x＋單幣淨上限 25%，假設現貨完全賣不掉時雙向 30%／單幣 40% 壓後全倉保證金率仍 >= 3.0x，跳漲達門檻成對縮倉換回 USDT。",
         "status": "pending_cut2",
     },
     {
         "id": "D2",
-        "title": "雙腿部分成交、撤單晚到與斷線重啟冪等",
-        "detail": "OKX Demo 完成至少 1 次真實雙腿開平並注入部分成交／撤單晚到／斷線重啟；裸腿逾 5 秒停增倉並限價修復，未知單絕不重送。",
+        "title": "雙腿部分成交、小帳戶張數向下取整與斷線重啟冪等",
+        "detail": "OKX Demo 實機執行雙腿開平並依 ctVal/lotSz/minSz 向下取整再驗算淨曝險；注入部分成交／撤單晚到／斷線重啟，裸腿逾 5 秒停增倉並限價修復，未知單絕不重送。",
         "status": "pending_cut2",
     },
     {
@@ -52,8 +53,8 @@ DEMO_48H_CHECKLIST: list[dict[str, Any]] = [
     },
     {
         "id": "D4",
-        "title": "帳戶模式與 150 U 備用金物理隔離",
-        "detail": "核對 acctLv=2、posMode、tdMode=isolated、槓桿與陌生手動持倉；失配時只准查帳與核准減風險，150 U 備用金 0 自動挪用。",
+        "title": "帳戶模式核對與極端日損防線（不盲目低點割肉）",
+        "detail": "核對 acctLv=2、單向持倉、tdMode=cross（或指定 isolated）與陌生手動持倉；日損達 -20% 僅告警並暫停新增，絕不於急跌底部市價全平。",
         "status": "paper_verified",
     },
     {
@@ -65,7 +66,7 @@ DEMO_48H_CHECKLIST: list[dict[str, Any]] = [
     {
         "id": "D6",
         "title": "環境硬隔離與無 Pro 外圍獨立冷啟動",
-        "detail": "無憑證冷啟 Paper 全程 0 私人請求；Demo 驗證專屬憑證與 x-simulated-trading: 1；Live 寫入程式層硬鎖；拔除 Pro 13 頁仍獨立建置。",
+        "detail": "無憑證冷啟 Paper 全程 0 私人請求；Demo 驗證專屬憑證與 x-simulated-trading: 1；Live 寫入程式層硬鎖；完全獨立 Repo 零完整版依賴。",
         "status": "paper_verified",
     },
 ]
@@ -81,6 +82,7 @@ class PaperStepRequest(BaseModel):
 
 class PaperResetRequest(BaseModel):
     total_capital_usdt: str = Field(default="1000")
+    preset_id: str | None = Field(default=None)
 
 
 class PauseRequest(BaseModel):
@@ -275,6 +277,7 @@ def create_lite_app(
             return {
                 "config": cfg.to_dict(),
                 "preview": preview,
+                "presets": list(PRESET_PROFILES.values()),
                 "history_cards": load_strategy_history_cards(root),
             }
 
@@ -312,7 +315,7 @@ def create_lite_app(
                 cap = D(req.total_capital_usdt)
             except Exception as exc:
                 raise HTTPException(status_code=400, detail="無效的起始本金數字。") from exc
-            res = engine.reset_paper(total_capital_usdt=cap)
+            res = engine.reset_paper(total_capital_usdt=cap, preset_id=req.preset_id)
             return {"reset": res, "overview": engine.get_overview()}
 
     @app.get("/api/lite/trading")
@@ -374,7 +377,7 @@ def create_lite_app(
                     "status": "active",
                     "needs_api_key": False,
                     "private_requests_allowed": False,
-                    "summary": "目前啟用中。完全免金鑰、零外網私人交易請求，開箱即用 1,000 U 三池對帳與實戰風控演練。",
+                    "summary": "目前啟用中。完全免金鑰、零外網私人交易請求，支援任意金額（>= 100 USDT）全倉 USDT 活水池＋套利現貨疊加對帳與實戰壓測演練。",
                 },
                 {
                     "id": "demo",
@@ -382,7 +385,7 @@ def create_lite_app(
                     "status": "disabled_cut2",
                     "needs_api_key": True,
                     "private_requests_allowed": False,
-                    "disabled_reason": "排定於 Phase 1 第二刀接通 OkxDemoBroker（強制帶 x-simulated-trading: 1 與專屬模擬盤子帳戶金鑰，絕不干擾現場 BTC 日線 Bot）。",
+                    "disabled_reason": "排定於 Phase 1 第二刀接通 OkxDemoBroker（強制帶 x-simulated-trading: 1、對齊實時帳戶權益、依 ctVal/lotSz/minSz 向下取整並走跨家獨立驗收）。",
                 },
                 {
                     "id": "live",

@@ -1,28 +1,42 @@
-/** Typed API client for standalone CatOS Lite backend (/api/lite/*). */
+/** Typed API client for standalone CatOS-Lite v3 backend (/api/lite/*). */
+
+export interface PresetProfile {
+  id: 'steady' | 'recommended' | 'aggressive' | string;
+  label: string;
+  summary: string;
+  td_mode: 'cross' | 'isolated' | string;
+  carry_spot_pct: string;
+  reserve_pct: string;
+  directional_multiplier: string;
+  single_coin_dir_cap_pct: string;
+  contract_leverage: string;
+  disaster_daily_loss_pct: string;
+}
 
 export interface LitePortfolioConfig {
   total_capital_usdt: string;
+  preset_id: string;
+  carry_spot_pct: string;
+  reserve_pct: string;
+  usdt_pool_pct: string;
   carry_budget_usdt: string;
   directional_budget_usdt: string;
   reserve_budget_usdt: string;
-  carry_spot_ratio: string;
-  carry_margin_ratio: string;
-  carry_buffer_ratio: string;
   carry_coins: string[];
+  carry_rebalance_drift_pct: string;
   carry_jump_reduce_pct: string;
+  acct_lv: number;
+  td_mode: 'cross' | 'isolated' | string;
   contract_leverage: string;
   directional_multiplier: string;
   red_zone_multiplier: string;
   max_directional_multiplier: string;
+  single_coin_dir_cap_pct: string;
   pause_new_entries: boolean;
-  acct_lv: number;
-  td_mode: string;
   directional_weights: Record<string, string>;
   strategy_enabled: Record<string, boolean>;
-  min_directional_free_cash_ratio: string;
-  max_directional_gross_ratio: string;
-  soft_daily_loss_pct: string;
-  hard_daily_loss_pct: string;
+  disaster_daily_loss_pct: string;
+  min_stress_mgn_ratio: string;
   rebalance_buffer_pct: string;
   min_trade_usdt: string;
 }
@@ -55,6 +69,7 @@ export interface OverviewResponse {
   account: {
     acct_lv: number;
     td_mode: string;
+    preset_id: string;
     total_equity_usdt: string;
     initial_capital_usdt: string;
     total_pnl_usdt: string;
@@ -64,15 +79,21 @@ export interface OverviewResponse {
     day_pnl_pct: string;
     soft_daily_loss_pct: string;
     hard_daily_loss_pct: string;
+    disaster_daily_loss_pct: string;
     soft_latched: boolean;
     hard_latched: boolean;
+    disaster_latched: boolean;
     killed: boolean;
     external_kill_switch_engaged: boolean;
     pause_new_entries: boolean;
     contract_leverage: string;
     directional_multiplier: string;
+    single_coin_dir_cap_pct: string;
   };
   pools: {
+    carry_spot_pct: string;
+    reserve_pct: string;
+    usdt_pool_pct: string;
     carry_equity_usdt: string;
     carry_budget_usdt: string;
     carry_free_cash_usdt: string;
@@ -141,6 +162,7 @@ export interface ConfigPreviewResponse {
   warnings: string[];
   candidate_config: LitePortfolioConfig;
   summary: {
+    td_mode: string;
     total_capital_usdt: string;
     carry_equity_usdt: string;
     directional_equity_usdt: string;
@@ -152,13 +174,18 @@ export interface ConfigPreviewResponse {
     directional_virtual_gross_usdt: string;
     directional_merged_abs_usdt: string;
     directional_signed_net_usdt: string;
+    total_swap_net_abs_usdt: string;
     directional_init_margin_usdt: string;
     directional_worst_fee_usdt: string;
     directional_free_cash_usdt: string;
     directional_free_cash_pct: string;
     directional_gross_cap_usdt: string;
     market_30_worst_loss_usdt: string;
+    post_30_mgn_ratio_x: string;
+    post_40_mgn_ratio_x: string;
+    post_100_squeeze_mgn_ratio_x: string;
     single_50_gap_max_loss_usdt: string;
+    worst_squeeze_symbol: string;
     reserve_impact_on_50_gap: string;
     stress_30_pass: boolean;
     stress_40_pass: boolean;
@@ -201,6 +228,7 @@ export interface ConfigPreviewResponse {
 export interface StrategiesResponse {
   config: LitePortfolioConfig;
   preview: ConfigPreviewResponse;
+  presets: PresetProfile[];
   history_cards: StrategyHistoryCard[];
 }
 
@@ -404,10 +432,10 @@ export const liteApi = {
       method: 'POST',
       body: JSON.stringify({ advance_days }),
     }),
-  paperReset: (total_capital_usdt = '1000') =>
+  paperReset: (total_capital_usdt = '1000', preset_id?: string) =>
     requestJson<{ reset: Record<string, unknown>; overview: OverviewResponse }>('/api/lite/paper/reset', {
       method: 'POST',
-      body: JSON.stringify({ total_capital_usdt }),
+      body: JSON.stringify({ total_capital_usdt, ...(preset_id ? { preset_id } : {}) }),
     }),
   trading: () => requestJson<TradingResponse>('/api/lite/trading'),
   pause: (paused: boolean) =>

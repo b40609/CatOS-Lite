@@ -106,12 +106,13 @@ export const LiteApp: React.FC = () => {
     }
   };
 
-  const handleReset = async () => {
+  const handleReset = async (capitalUsdt = '1000', presetId?: string) => {
     setBusy(true);
     try {
-      await liteApi.paperReset('1000');
+      const cleaned = capitalUsdt.trim() || '1000';
+      await liteApi.paperReset(cleaned, presetId);
       await refreshAll();
-      showToast('ok', '已重置為 1,000 USDT 免金鑰 Paper 帳戶');
+      showToast('ok', `已重置為 ${cleaned} USDT 免金鑰 Paper 帳戶`);
     } catch (e) {
       showToast('err', e instanceof Error ? e.message : '重置失敗');
     } finally {
@@ -164,6 +165,7 @@ export const LiteApp: React.FC = () => {
 
   const currentNav = NAV_ITEMS.find((n) => n.id === tab) ?? NAV_ITEMS[0];
   const reconciled = overview?.reconcile.reconciled ?? true;
+  const tdModeBadge = overview?.account.td_mode === 'isolated' ? '逐倉' : '全倉';
 
   return (
     <div className="min-h-dvh bg-background text-foreground flex flex-col md:flex-row overflow-x-clip">
@@ -174,8 +176,8 @@ export const LiteApp: React.FC = () => {
             <span className="w-2.5 h-2.5 rounded-full bg-primary shrink-0" />
             <span className="text-sm font-semibold tracking-tight text-foreground truncate">CatOS Lite</span>
           </div>
-          <span className="rounded-full bg-primary/15 px-2 py-0.5 text-t1 font-medium text-primary">
-            1,000 U
+          <span className="rounded-full bg-primary/15 px-2 py-0.5 text-t1 font-medium text-primary shrink-0">
+            {tdModeBadge} {overview ? `${overview.account.directional_multiplier}x` : '3.0x'}
           </span>
         </div>
 
@@ -207,6 +209,12 @@ export const LiteApp: React.FC = () => {
             <span className="text-up font-medium">Paper 免金鑰</span>
           </div>
           <div className="flex items-center justify-between">
+            <span>帳戶規模</span>
+            <span className="num text-foreground">
+              {overview ? `${overview.account.total_equity_usdt} U` : '任意金額'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
             <span>實盤保護</span>
             <span className="text-foreground">硬鎖已啟用</span>
           </div>
@@ -229,7 +237,7 @@ export const LiteApp: React.FC = () => {
               <span className="text-foreground">{reconciled ? '已對帳' : '待對帳'}</span>
             </div>
             <div className="hidden sm:inline-flex items-center rounded-full border border-border bg-surface px-2.5 py-1 text-t1 text-primary font-medium">
-              Paper 免金鑰
+              {tdModeBadge} · Paper 免金鑰
             </div>
             <button
               type="button"

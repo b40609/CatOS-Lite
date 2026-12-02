@@ -62,26 +62,26 @@ def load_strategy_history_cards(project_root: Path) -> list[dict[str, Any]]:
         {
             "strategy_id": "carry_3_spot_swap",
             "title": STRATEGY_LABELS["carry_3_spot_swap"],
-            "pool": "套利池（400 U）",
+            "pool": "套利疊加腿（預設 20% 總資金）",
             "exec_mode": "MAKER_CHASE",
-            "period": "2023-01 至 2026-12（4 年主力窗；含 2022 熊市共 4.67 年）",
-            "backtest_capital": "10,000 USDT 名目（1,000 U 起步採 400 U 池：240 現貨＋120 2x 空單保證金＋40 緩衝）",
-            "cost_model": "OKX LV1 現貨 Maker 8 bps / 合約 Maker 2 bps / Taker 追單 5 bps + 2 bps 滑價 + 資金費",
+            "period": "2022-01 至 2026-11（4.92 年 1,795 天實證；含 LUNA / 3AC / FTX / XRP 暴漲日）",
+            "backtest_capital": "任意本金百分比制（20% 買現貨＋等額全倉永續空單，與 80% USDT 全倉活水池疊加）",
+            "cost_model": "OKX LV1 現貨 Maker 8 bps / 合約 Maker 2 bps / Taker 追單 5 bps + 2 bps 滑價 + 真實歷史資金費",
             "return_4y": carry_4y,
-            "cagr_4y": "+7.50%（60% 逐倉利用率實質年化約 +4.50%）",
+            "cagr_4y": "+7.50%（全倉疊加模式無需為空單額外鎖死 40% 資金，直接替組合添穩定現金流）",
             "mdd": carry_mdd,
             "sharpe": carry_sharpe,
             "oos_note": carry_oos,
-            "risk_note": "逐倉 2x 空單在標記價漲 45%–50% 前會先觸及強平，已強制加掛 +25% 成對縮倉保護。",
+            "risk_note": "OKX acctLv=2 下現貨不可直接折算 USDT 保證金，已加入「現貨賣不掉」全倉壓測與 +25% 跳漲成對縮倉保護。",
             "source": src_note,
         },
         {
             "strategy_id": "core_tsmom_1d",
             "title": STRATEGY_LABELS["core_tsmom_1d"],
-            "pool": "方向池（450 U 三核之一）",
+            "pool": "全倉方向三核（權重 34%）",
             "exec_mode": "MAKER_CHASE",
-            "period": "2023-01 至 2026-12（4 年，366 日預熱）",
-            "backtest_capital": "10,000 USDT（單幣 1x 上限 0.45x，CatOS Lite 歸一後隨方向倍率縮放）",
+            "period": "2023-01 至 2026-12（4 年，366 日預熱；4.92 年聯測驗證）",
+            "backtest_capital": "任意本金百分比制（策略內建 0.45x 波動縮放，CatOS-Lite 預設 3.0x 疊加＋單幣淨上限 25%）",
             "cost_model": "OKX LV1 Maker 2 bps / Taker 5 bps + 滑價 + 真實歷史資金費",
             "return_4y": "+69.28%",
             "cagr_4y": "+14.38%",
@@ -94,10 +94,10 @@ def load_strategy_history_cards(project_root: Path) -> list[dict[str, Any]]:
         {
             "strategy_id": "donchian_ens_9",
             "title": STRATEGY_LABELS["donchian_ens_9"],
-            "pool": "方向池（450 U 三核之一）",
+            "pool": "全倉方向三核（權重 33%）",
             "exec_mode": "TAKER",
             "period": "2023-01 至 2026-12（4 年，9 組通道 10/5 至 240/120）",
-            "backtest_capital": "10,000 USDT（9 幣等權分桶，波動率目標 25%，單幣上限 0.50x）",
+            "backtest_capital": "任意本金百分比制（9 幣等權分桶，波動率目標 25%，由全倉 3.0x 釋放閒置資金）",
             "cost_model": "OKX LV1 嚴格 Taker 5 bps + 2 bps 滑價 + 真實歷史資金費（突破不做純限價避免逆向選擇）",
             "return_4y": "+44.60%",
             "cagr_4y": "+9.86%",
@@ -110,17 +110,17 @@ def load_strategy_history_cards(project_root: Path) -> list[dict[str, Any]]:
         {
             "strategy_id": "xsmom_14d_stagger7",
             "title": STRATEGY_LABELS["xsmom_14d_stagger7"],
-            "pool": "方向池（450 U 三核之一）",
+            "pool": "全倉方向三核（權重 33%）",
             "exec_mode": "MAKER_CHASE",
             "period": "2023-01 至 2026-12（4 年；4.67 年 +155.32%）",
-            "backtest_capital": "10,000 USDT（10 幣強多弱空 7 相位每日交錯調倉）",
+            "backtest_capital": "任意本金百分比制（10 幣強多弱空 7 相位每日交錯調倉，受單幣 25% 淨上限保護）",
             "cost_model": "Maker-Chase（Post-Only 逾時追單，手續費較 Taker 省 57%）+ 真實資金費",
             "return_4y": "+84.89%",
             "cagr_4y": "+17.02%",
             "mdd": "22.50%",
             "sharpe": "0.73",
             "oos_note": "7 相位交錯已消除單日運氣落差（原單相位落差達 214%–339%）；4.67 年 Sharpe 0.90。",
-            "risk_note": "山寨幣風格反轉時回撤較深，切勿在未經聯合尾部測試前將實盤倍率拉過 1.50x。",
+            "risk_note": "含山寨幣空腿（如 XRP 2023-07-13 盤中 +101.7%），必保留單幣方向淨上限（預設 25%）防單幣軋空。",
             "source": src_note,
         },
     ]
@@ -143,7 +143,7 @@ def run_fixed_param_backtest(
 
     with localcontext(ACCOUNTING_CTX):
         cap = max(D("100"), min(D("1000000"), initial_capital_usdt))
-        mult = max(D("0.10"), min(D("2.00"), multiplier))
+        mult = max(D("0.10"), min(D("5.00"), multiplier))
         fee_rate = max(ZERO, min(D("50"), fee_bps)) / BPS
         ann_vol = max(D("5"), min(D("80"), target_ann_vol_pct)) / HUNDRED
 

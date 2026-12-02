@@ -162,7 +162,7 @@ export const TradingRiskPage: React.FC<TradingRiskPageProps> = ({
                   <th className="py-2 pr-3 font-medium text-right">實倉數量</th>
                   <th className="py-2 pr-3 font-medium text-right">虛擬加總</th>
                   <th className="py-2 pr-3 font-medium text-right">實倉名目 (U)</th>
-                  <th className="py-2 pr-3 font-medium text-right">逐倉保證金</th>
+                  <th className="py-2 pr-3 font-medium text-right">占用保證金</th>
                   <th className="py-2 pr-3 font-medium">虛擬拆帳歸屬</th>
                   <th className="py-2 font-medium text-right">對帳</th>
                 </tr>
@@ -376,7 +376,7 @@ export const TradingRiskPage: React.FC<TradingRiskPageProps> = ({
               <div className="space-y-1">
                 <h3 className="text-base font-semibold text-foreground">確認執行緊急全平清倉</h3>
                 <p className="text-t2 text-muted-foreground">
-                  此操作會先市價平掉全部 SWAP 合約、再賣出全部現貨並鎖定帳戶（不影響 150 U 備用金，也不干擾正式 BTC 日線 Bot）。
+                  此操作會先市價平掉全部 SWAP 合約、再賣出全部現貨並鎖定本 CatOS-Lite 帳戶（選配之獨立備用金與外部其他帳戶均不受影響）。
                 </p>
               </div>
             </div>

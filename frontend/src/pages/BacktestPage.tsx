@@ -26,7 +26,7 @@ export const BacktestPage: React.FC<BacktestPageProps> = ({ onError }) => {
   const [tab, setTab] = useState<'fixed' | 'optimize'>('fixed');
   const [strategyId, setStrategyId] = useState('core_tsmom_1d');
   const [capital, setCapital] = useState('1000');
-  const [multiplier, setMultiplier] = useState('1.25');
+  const [multiplier, setMultiplier] = useState('3.00');
   const [lookbackDays, setLookbackDays] = useState(365);
   const [feeBps, setFeeBps] = useState('5');
   const [topK, setTopK] = useState(2);
@@ -144,12 +144,12 @@ export const BacktestPage: React.FC<BacktestPageProps> = ({ onError }) => {
               </label>
 
               <label className="space-y-1">
-                <span className="text-t1 text-muted-foreground block">方向倍率（套利固定 60% 逐倉利用率）</span>
+                <span className="text-t1 text-muted-foreground block">方向倍率（0.10x – 5.00x；推薦 3.00x）</span>
                 <input
                   type="number"
                   min={0.1}
-                  max={2}
-                  step={0.05}
+                  max={5}
+                  step={0.1}
                   value={multiplier}
                   onChange={(e) => setMultiplier(e.target.value)}
                   className="num w-full rounded-lg border border-input bg-background px-2.5 py-2 text-t3 text-foreground"

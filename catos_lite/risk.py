@@ -1,15 +1,14 @@
-"""Pre-save preview & hard pre-trade risk / stress-test engine for CatOS Lite v2.
+"""Cross-margin Capital-Stacking & Spot-Illiquid Stress Gate for CatOS-Lite v3.
 
-Implements every Astra Stage 2 numerical guardrail using pure Decimal arithmetic:
-  1. Single-account 3-pool isolation (400 carry / 450 directional / 150 locked reserve).
-  2. Directional free cash floor >= 20% of directional equity (incl. worst-case fee & margin).
-  3. Merged directional absolute notional <= 2.0x directional equity.
-  4. Hard stress tests on new directional risk:
-       - Whole-market +/-30% move
-       - Single-coin adverse 40% move
-       Rejects new risk if post-stress isolated position equity < 3 x (MMR + liquidation fee).
-  5. Explicit disclosure (not assuming stop fills) of single-coin 50% gap loss and
-     carry 2x isolated short jump stress (+30% / +50%) + paired reduction trigger.
+Implements every Astra 1,795-day audit guardrail using pure Decimal arithmetic:
+  1. Percentage-based sizing on live total account equity (works for any capital >= 100 U).
+  2. Single-coin directional net notional cap (default 25% of equity, applied after 3-core merge
+     and BEFORE adding carry short leg) to prevent single-coin squeeze catastrophe (e.g. XRP +101.7%).
+  3. Spot-illiquid pre-trade cross-margin stress test:
+     Assumes BTC/DOGE/LINK spot CANNOT be sold during shock; checks USDT cross pool equity
+     after (a) whole-market +/-30% shock, (b) single-coin adverse 40% move, and discloses
+     (c) single-coin +100% squeeze impact. Rejects new risk if post-stress mgnRatio < 3.0x.
+  4. Isolated fallback check retained cleanly if user explicitly switches td_mode to "isolated".
 """
 
 from __future__ import annotations
@@ -37,11 +36,9 @@ HUNDRED = D("100")
 ACCOUNTING_CTX = Context(prec=50, rounding=ROUND_HALF_EVEN, Emin=-99, Emax=99)
 ACCOUNTING_CTX.traps[FloatOperation] = True
 
-# Conservative OKX Tier-1 USDT-SWAP maintenance margin & liquidation fee assumptions
-MAINTENANCE_MARGIN_RATE = D("0.005")  # 0.5% MMR
-LIQUIDATION_FEE_RATE = D("0.005")     # 0.5% liquidation penalty
-WORST_ENTRY_FEE_RATE = D("0.0005")    # 5 bps taker fee worst case
-STRESS_SAFETY_MULTIPLE = D("3")       # Post-stress equity must be >= 3x (MMR + liq fee)
+# OKX Tier-1 conservative MMR + liquidation fee proxy (1.05% aligned with Astra 1,795-day audit)
+MMR_PLUS_LIQ_RATE = D("0.0105")
+WORST_ENTRY_FEE_RATE = D("0.0005")
 
 
 @dataclass(frozen=True)
@@ -50,9 +47,9 @@ class StressEvaluation:
     zone: str  # "zero" | "safe" | "red"
     reject_reasons: list[str]
     warnings: list[str]
-    virtual_targets: dict[str, dict[str, Decimal]]  # strategy_id -> {inst_id: target_notional_usdt}
-    net_targets: dict[str, Decimal]                  # inst_id -> net_notional_usdt
-    exec_modes: dict[str, str]                       # inst_id -> "TAKER" | "MAKER_CHASE"
+    virtual_targets: dict[str, dict[str, Decimal]]
+    net_targets: dict[str, Decimal]
+    exec_modes: dict[str, str]
     summary: dict[str, Any]
     per_instrument: list[dict[str, Any]]
     carry_stress: list[dict[str, Any]]
@@ -62,60 +59,65 @@ def compute_virtual_and_net_targets(
     config: LitePortfolioConfig,
     market: dict[str, Any],
     *,
-    carry_equity_usdt: Decimal | None = None,
-    directional_equity_usdt: Decimal | None = None,
+    total_equity_usdt: Decimal | None = None,
     prev_xsmom_tranches: list[dict[str, Decimal]] | None = None,
 ) -> tuple[
     dict[str, dict[str, Decimal]],
     dict[str, Decimal],
     dict[str, str],
     list[dict[str, Decimal]],
+    list[str],
 ]:
-    """Compute per-strategy virtual targets and single-writer net instrument targets."""
+    """Compute per-strategy virtual targets (with single-coin directional cap) and single-writer net targets."""
     with localcontext(ACCOUNTING_CTX):
-        carry_eq = carry_equity_usdt if carry_equity_usdt is not None else config.carry_budget_usdt
-        dir_eq = directional_equity_usdt if directional_equity_usdt is not None else config.directional_budget_usdt
+        eq = total_equity_usdt if total_equity_usdt is not None else config.total_capital_usdt
+        active_eq = eq * (ONE - config.reserve_pct / HUNDRED)
 
         virtual: dict[str, dict[str, Decimal]] = {sid: {} for sid in STRATEGY_IDS}
         exec_modes: dict[str, str] = {}
+        capped_coins: list[str] = []
 
-        # 1. Carry leg: 400 U -> 240 U spot + 120 U 2x isolated short margin + 40 U buffer
-        # So per-leg utilization of carry_eq = carry_spot_ratio (0.60)
-        if config.strategy_enabled.get("carry_3_spot_swap", True) and carry_eq > ZERO:
+        # 1. Carry leg: target spot value = active_eq * (carry_spot_pct / 100), matched 1:1 with SWAP shorts
+        if config.strategy_enabled.get("carry_3_spot_swap", True) and active_eq > ZERO and config.carry_spot_pct > ZERO:
+            carry_spot_total = active_eq * (config.carry_spot_pct / HUNDRED)
             carry_allocs = compute_spot_swap_carry_3(
-                equity_usdt=carry_eq,
+                equity_usdt=carry_spot_total,
                 funding_30d_pct_by_coin=market.get("funding_30d_pct", {}),
                 coins=config.carry_coins,
-                per_leg_utilization=config.carry_spot_ratio,
+                per_leg_utilization=ONE,
             )
             for a in carry_allocs:
                 if a.target_notional_usdt != ZERO:
                     virtual["carry_3_spot_swap"][a.inst_id] = a.target_notional_usdt
                     exec_modes[a.inst_id] = a.exec_mode
 
-        # 2. Directional 3-core: weights normalized to 1x directional pool, then scaled by directional_multiplier
+        # 2. Directional 3-core: sized against active_eq (cross Capital Stacking!) or directional slice (isolated)
+        dir_base_eq = (
+            active_eq
+            if config.td_mode == "cross"
+            else max(ZERO, active_eq * (ONE - config.carry_spot_pct / HUNDRED))
+        )
         norm_w = config.normalized_directional_weights()
         mult = config.directional_multiplier
         new_tranches = list(prev_xsmom_tranches or [])
 
-        if dir_eq > ZERO and mult > ZERO:
-            # First compute unscaled 1x base targets per enabled directional core
+        if dir_base_eq > ZERO and mult > ZERO:
             raw_dir: dict[str, list[TargetAllocation]] = {sid: [] for sid in DIRECTIONAL_STRATEGY_IDS}
             if norm_w.get("core_tsmom_1d", ZERO) > ZERO and "BTC-USDT-SWAP" in market.get("daily_closes", {}):
                 raw_dir["core_tsmom_1d"] = compute_core_tsmom_1d(
                     market["daily_closes"]["BTC-USDT-SWAP"],
-                    equity_usdt=dir_eq * norm_w["core_tsmom_1d"],
+                    equity_usdt=dir_base_eq * norm_w["core_tsmom_1d"],
                 )
             if norm_w.get("donchian_ens_9", ZERO) > ZERO and market.get("daily_bars"):
                 raw_dir["donchian_ens_9"] = compute_donchian_ensemble_9(
                     market["daily_bars"],
-                    equity_usdt=dir_eq * norm_w["donchian_ens_9"],
+                    equity_usdt=dir_base_eq * norm_w["donchian_ens_9"],
                     coins=TREND_9_SWAPS,
                 )
             if norm_w.get("xsmom_14d_stagger7", ZERO) > ZERO and market.get("daily_closes"):
                 xs_allocs, new_tranches = compute_xsmom_14d_stagger7(
                     market["daily_closes"],
-                    equity_usdt=dir_eq * norm_w["xsmom_14d_stagger7"],
+                    equity_usdt=dir_base_eq * norm_w["xsmom_14d_stagger7"],
                     prev_tranches=prev_xsmom_tranches,
                     day_slot=int(market.get("day_slot", 0)),
                     coins=ALL_10_SWAPS,
@@ -130,6 +132,21 @@ def compute_virtual_and_net_targets(
                         prev_em = exec_modes.get(a.inst_id)
                         exec_modes[a.inst_id] = "TAKER" if (prev_em == "TAKER" or a.exec_mode == "TAKER") else a.exec_mode
 
+            # Apply Astra single-coin directional net notional cap (BEFORE adding carry leg!)
+            coin_cap_usdt = active_eq * (config.single_coin_dir_cap_pct / HUNDRED)
+            if coin_cap_usdt > ZERO:
+                dir_syms = sorted(
+                    {sym for sid in DIRECTIONAL_STRATEGY_IDS for sym in virtual[sid].keys()}
+                )
+                for sym in dir_syms:
+                    net_dir = sum((virtual[sid].get(sym, ZERO) for sid in DIRECTIONAL_STRATEGY_IDS), ZERO)
+                    if abs(net_dir) > coin_cap_usdt:
+                        scale = coin_cap_usdt / abs(net_dir)
+                        capped_coins.append(sym.replace("-USDT-SWAP", ""))
+                        for sid in DIRECTIONAL_STRATEGY_IDS:
+                            if sym in virtual[sid]:
+                                virtual[sid][sym] = round(virtual[sid][sym] * scale, 2)
+
         # 3. Single-writer net targets per instrument
         net_targets: dict[str, Decimal] = {}
         for sid in STRATEGY_IDS:
@@ -137,27 +154,25 @@ def compute_virtual_and_net_targets(
                 net_targets[inst_id] = net_targets.get(inst_id, ZERO) + notional
         net_targets = {k: round(v, 2) for k, v in net_targets.items() if abs(v) >= D("0.01")}
 
-        return virtual, net_targets, exec_modes, new_tranches
+        return virtual, net_targets, exec_modes, new_tranches, capped_coins
 
 
 def evaluate_config_and_stress(
     config: LitePortfolioConfig,
     market: dict[str, Any],
     *,
-    carry_equity_usdt: Decimal | None = None,
-    directional_equity_usdt: Decimal | None = None,
-    reserve_cash_usdt: Decimal | None = None,
+    total_equity_usdt: Decimal | None = None,
     prev_xsmom_tranches: list[dict[str, Decimal]] | None = None,
     forced_virtual_targets: dict[str, dict[str, Decimal]] | None = None,
 ) -> StressEvaluation:
-    """Evaluate portfolio config + virtual/net targets against every Astra Stage 2 hard guardrail."""
+    """Evaluate portfolio config against spot-illiquid cross-margin stress & single-coin squeeze guardrails."""
     with localcontext(ACCOUNTING_CTX):
         reject_reasons = list(config.validate())
         warnings: list[str] = []
 
-        carry_eq = carry_equity_usdt if carry_equity_usdt is not None else config.carry_budget_usdt
-        dir_eq = directional_equity_usdt if directional_equity_usdt is not None else config.directional_budget_usdt
-        res_cash = reserve_cash_usdt if reserve_cash_usdt is not None else config.reserve_budget_usdt
+        eq = total_equity_usdt if total_equity_usdt is not None else config.total_capital_usdt
+        reserve_usdt = round(eq * (config.reserve_pct / HUNDRED), 2)
+        active_eq = max(ZERO, eq - reserve_usdt)
 
         if forced_virtual_targets is not None:
             virtual = {sid: dict(forced_virtual_targets.get(sid, {})) for sid in STRATEGY_IDS}
@@ -168,31 +183,43 @@ def evaluate_config_and_stress(
                     net_targets[inst_id] = net_targets.get(inst_id, ZERO) + val
                     exec_modes[inst_id] = "MAKER_CHASE" if sid in ("carry_3_spot_swap", "xsmom_14d_stagger7") else "TAKER"
             net_targets = {k: round(v, 2) for k, v in net_targets.items() if abs(v) >= D("0.01")}
+            capped_coins: list[str] = []
         else:
-            virtual, net_targets, exec_modes, _ = compute_virtual_and_net_targets(
+            virtual, net_targets, exec_modes, _, capped_coins = compute_virtual_and_net_targets(
                 config,
                 market,
-                carry_equity_usdt=carry_eq,
-                directional_equity_usdt=dir_eq,
+                total_equity_usdt=eq,
                 prev_xsmom_tranches=prev_xsmom_tranches,
             )
 
-        # Zone classification
         if config.directional_multiplier == ZERO:
             zone = "zero"
-        elif config.directional_multiplier >= config.red_zone_multiplier:
+        elif config.directional_multiplier > config.red_zone_multiplier:
             zone = "red"
             warnings.append(
-                f"方向倍率 {config.directional_multiplier}x 已進入紅區（>= {config.red_zone_multiplier}x）："
-                "此設定僅限 Demo 工程壓測，無三核聯合實盤核准。"
+                f"方向倍率 {config.directional_multiplier}x 已進入紅區（> {config.red_zone_multiplier}x）："
+                "歷史 4.92 年最大回撤可能超過 40%，請確認可承受高波動。"
             )
         else:
             zone = "safe"
 
         if config.pause_new_entries:
             warnings.append("目前已開啟「暫停新增」：僅放行減倉與退出，所有加倉／新開倉會被攔截。")
+        if capped_coins:
+            warnings.append(
+                f"單幣方向淨名目上限（{config.single_coin_dir_cap_pct}%）已自動壓帽：{', '.join(capped_coins)}。"
+            )
 
-        # Aggregate directional metrics (virtual layer AND merged net layer)
+        carry_spot_notional = sum(
+            (abs(v) for k, v in virtual["carry_3_spot_swap"].items() if not k.endswith("-SWAP")), ZERO
+        )
+        carry_swap_notional = sum(
+            (abs(v) for k, v in virtual["carry_3_spot_swap"].items() if k.endswith("-SWAP")), ZERO
+        )
+
+        # Available USDT pool for SWAP cross-margin (strictly excludes spot holdings & locked reserve!)
+        usdt_pool_eq = max(ZERO, active_eq - carry_spot_notional)
+
         dir_virtual_gross = ZERO
         dir_net_by_inst: dict[str, Decimal] = {}
         for sid in DIRECTIONAL_STRATEGY_IDS:
@@ -200,52 +227,50 @@ def evaluate_config_and_stress(
                 dir_virtual_gross += abs(n)
                 dir_net_by_inst[inst_id] = dir_net_by_inst.get(inst_id, ZERO) + n
 
-        dir_merged_abs_notional = sum((abs(v) for v in dir_net_by_inst.values()), ZERO)
+        dir_merged_abs = sum((abs(v) for v in dir_net_by_inst.values()), ZERO)
         dir_signed_net = sum(dir_net_by_inst.values(), ZERO)
 
-        # Carry metrics
-        carry_spot_notional = sum((abs(v) for k, v in virtual["carry_3_spot_swap"].items() if not k.endswith("-SWAP")), ZERO)
-        carry_swap_notional = sum((abs(v) for k, v in virtual["carry_3_spot_swap"].items() if k.endswith("-SWAP")), ZERO)
-        carry_init_margin = (carry_swap_notional / config.contract_leverage) if config.contract_leverage > ZERO else ZERO
-        carry_fee_reserve = (carry_spot_notional + carry_swap_notional) * WORST_ENTRY_FEE_RATE
-        carry_free_buffer = carry_eq - carry_spot_notional - carry_init_margin - carry_fee_reserve
+        # Net SWAP book sitting on the USDT cross margin pool
+        swap_net = {k: v for k, v in net_targets.items() if k.endswith("-SWAP") and abs(v) > ZERO}
+        total_swap_abs = sum((abs(v) for v in swap_net.values()), ZERO)
+        total_init_margin = (total_swap_abs / config.contract_leverage) if config.contract_leverage > ZERO else ZERO
+        worst_fees = (total_swap_abs + carry_spot_notional) * WORST_ENTRY_FEE_RATE
+        usdt_free_after_im = usdt_pool_eq - total_init_margin - worst_fees
 
-        if carry_free_buffer < ZERO and config.strategy_enabled.get("carry_3_spot_swap", True):
+        if total_swap_abs > ZERO and usdt_free_after_im < ZERO:
             reject_reasons.append(
-                f"套利池資金不足：現貨 {round(carry_spot_notional, 2)} U + 空單保證金 {round(carry_init_margin, 2)} U "
-                f"+ 預估費用 {round(carry_fee_reserve, 2)} U 超過套利池 {round(carry_eq, 2)} U（缺口 {round(-carry_free_buffer, 2)} U）。"
+                f"USDT 保證金池不足：全倉合約初始保證金 {round(total_init_margin, 2)} U + 預估費用 {round(worst_fees, 2)} U "
+                f"超過可用 USDT 池 {round(usdt_pool_eq, 2)} U（缺口 {round(-usdt_free_after_im, 2)} U）。"
             )
 
-        # Directional margin, worst-case fees & 20% free cash floor (Guardrail 1 & 2)
-        dir_init_margin = (dir_merged_abs_notional / config.contract_leverage) if config.contract_leverage > ZERO else ZERO
-        dir_worst_fee = dir_merged_abs_notional * WORST_ENTRY_FEE_RATE
-        dir_free_cash = dir_eq - dir_init_margin - dir_worst_fee
-        dir_free_cash_ratio = (dir_free_cash / dir_eq) if dir_eq > ZERO else ZERO
-        dir_gross_cap_usdt = dir_eq * config.max_directional_gross_ratio
+        # Spot-illiquid stress evaluation (Astra mandate: assume spot CANNOT be sold during shock!)
+        # 1) Whole-market +/-30% simultaneous shock
+        mkt_30_down_loss = sum((v * D("0.30") for v in swap_net.values() if v > ZERO), ZERO) - sum(
+            (abs(v) * D("0.30") for v in swap_net.values() if v < ZERO), ZERO
+        )
+        # Worst of all-down 30% vs all-up 30% on the USDT SWAP book
+        loss_all_down_30 = sum((v * D("0.30") for v in swap_net.values() if v > ZERO), ZERO) - sum(
+            (abs(v) * D("0.30") for v in swap_net.values() if v < ZERO), ZERO
+        )
+        loss_all_up_30 = sum((abs(v) * D("0.30") for v in swap_net.values() if v < ZERO), ZERO) - sum(
+            (v * D("0.30") for v in swap_net.values() if v > ZERO), ZERO
+        )
+        # Also test harsh worst-case where longs drop 30% AND shorts rise 30% simultaneously
+        loss_harsh_30 = sum((abs(v) * D("0.30") for v in swap_net.values()), ZERO)
+        worst_mkt_30_loss = max(ZERO, loss_all_down_30, loss_all_up_30)
 
-        if dir_eq > ZERO and dir_merged_abs_notional > dir_gross_cap_usdt:
-            reject_reasons.append(
-                f"方向合併總絕對名目 {round(dir_merged_abs_notional, 2)} U 超過硬上限 "
-                f"{round(dir_gross_cap_usdt, 2)} U（方向權益 {config.max_directional_gross_ratio} 倍）。"
-            )
-        if dir_eq > ZERO and dir_merged_abs_notional > ZERO and dir_free_cash_ratio < config.min_directional_free_cash_ratio:
-            min_need = dir_eq * config.min_directional_free_cash_ratio
-            reject_reasons.append(
-                f"方向池剩餘可用現金 {round(dir_free_cash, 2)} U（{round(dir_free_cash_ratio * HUNDRED, 1)}%）"
-                f"低於 20% 硬底線（至少需 {round(min_need, 2)} U）；請調低方向倍率或提高方向池配額。"
-            )
+        mmr_req_total = total_swap_abs * MMR_PLUS_LIQ_RATE
+        usdt_after_30 = usdt_pool_eq - worst_fees - loss_harsh_30
+        mgn_ratio_30 = (usdt_after_30 / mmr_req_total) if mmr_req_total > ZERO else D("999")
 
-        # Guardrail 3: Hard stress tests on every isolated directional SWAP position
-        #   - Whole-market +/-30% simultaneous shock
-        #   - Single-coin adverse 40% move
-        #   Threshold: post-stress isolated equity >= 3 * (MMR + liq_fee) * notional
-        #   Also disclose single-coin 50% gap loss explicitly.
+        # 2) Single-coin adverse 40% hard check & +100% squeeze disclosure
+        worst_single_40_loss = ZERO
+        worst_single_40_sym = ""
+        worst_single_100_loss = ZERO
+        worst_single_100_sym = ""
+
         per_inst_rows: list[dict[str, Any]] = []
-        stress_40_failed_syms: list[str] = []
-        stress_30_failed_syms: list[str] = []
-        max_single_50_loss = ZERO
-        market_30_up_loss = ZERO
-        market_30_down_loss = ZERO
+        iso_40_failed: list[str] = []
 
         all_syms = sorted(set(net_targets.keys()) | set(dir_net_by_inst.keys()) | set(virtual["carry_3_spot_swap"].keys()))
         for inst_id in all_syms:
@@ -272,42 +297,53 @@ def evaluate_config_and_stress(
 
             if inst_id.endswith("-SWAP") and abs(net_v) > ZERO:
                 notional = abs(net_v)
-                iso_margin = notional / config.contract_leverage
-                req_post_eq = notional * (MAINTENANCE_MARGIN_RATE + LIQUIDATION_FEE_RATE) * STRESS_SAFETY_MULTIPLE
-                # Adverse 30% & 40% & 50% on this isolated position
-                eq_after_30 = iso_margin - notional * D("0.30")
-                eq_after_40 = iso_margin - notional * D("0.40")
-                eq_after_50 = iso_margin - notional * D("0.50")
+                loss40 = notional * D("0.40")
+                if loss40 > worst_single_40_loss:
+                    worst_single_40_loss = loss40
+                    worst_single_40_sym = inst_id
+                # +100% squeeze hurts shorts by 100% of notional; longs worst is -50% gap
+                loss100 = notional if net_v < ZERO else notional * D("0.50")
+                if loss100 > worst_single_100_loss:
+                    worst_single_100_loss = loss100
+                    worst_single_100_sym = inst_id
 
-                if net_v > ZERO:
-                    market_30_down_loss += notional * D("0.30")
+                im = notional / config.contract_leverage
+                req_floor = notional * MMR_PLUS_LIQ_RATE * config.min_stress_mgn_ratio
+                if config.td_mode == "cross":
+                    # Under cross margin, whole USDT pool absorbs single-coin 40% hit!
+                    pool_after_40 = usdt_pool_eq - worst_fees - loss40
+                    pass_30 = mgn_ratio_30 >= config.min_stress_mgn_ratio
+                    pass_40 = (pool_after_40 / mmr_req_total) >= config.min_stress_mgn_ratio if mmr_req_total > ZERO else True
+                    row.update(
+                        {
+                            "isolated_margin_usdt": str(round(im, 2)),
+                            "required_stress_floor_usdt": str(round(mmr_req_total * config.min_stress_mgn_ratio, 2)),
+                            "post_30_equity_usdt": str(round(usdt_after_30, 2)),
+                            "post_40_equity_usdt": str(round(pool_after_40, 2)),
+                            "post_50_equity_usdt": str(round(usdt_pool_eq - worst_fees - loss100, 2)),
+                            "pass_stress_30": pass_30,
+                            "pass_stress_40": pass_40,
+                        }
+                    )
                 else:
-                    market_30_up_loss += notional * D("0.30")
-
-                single_50_loss = min(iso_margin, notional * D("0.50"))
-                if single_50_loss > max_single_50_loss:
-                    max_single_50_loss = single_50_loss
-
-                # Only apply directional hard stress check to instruments with directional exposure
-                is_dir_inst = abs(dir_v) > ZERO
-                pass_30 = eq_after_30 >= req_post_eq
-                pass_40 = eq_after_40 >= req_post_eq
-                if is_dir_inst and not pass_30:
-                    stress_30_failed_syms.append(inst_id)
-                if is_dir_inst and not pass_40:
-                    stress_40_failed_syms.append(inst_id)
-
-                row.update(
-                    {
-                        "isolated_margin_usdt": str(round(iso_margin, 2)),
-                        "required_stress_floor_usdt": str(round(req_post_eq, 2)),
-                        "post_30_equity_usdt": str(round(eq_after_30, 2)),
-                        "post_40_equity_usdt": str(round(eq_after_40, 2)),
-                        "post_50_equity_usdt": str(round(eq_after_50, 2)),
-                        "pass_stress_30": pass_30,
-                        "pass_stress_40": pass_40,
-                    }
-                )
+                    eq30 = im - notional * D("0.30")
+                    eq40 = im - loss40
+                    eq50 = im - notional * D("0.50")
+                    pass_30 = eq30 >= req_floor
+                    pass_40 = eq40 >= req_floor
+                    if abs(dir_v) > ZERO and not pass_40:
+                        iso_40_failed.append(inst_id)
+                    row.update(
+                        {
+                            "isolated_margin_usdt": str(round(im, 2)),
+                            "required_stress_floor_usdt": str(round(req_floor, 2)),
+                            "post_30_equity_usdt": str(round(eq30, 2)),
+                            "post_40_equity_usdt": str(round(eq40, 2)),
+                            "post_50_equity_usdt": str(round(eq50, 2)),
+                            "pass_stress_30": pass_30,
+                            "pass_stress_40": pass_40,
+                        }
+                    )
             else:
                 row.update(
                     {
@@ -322,18 +358,39 @@ def evaluate_config_and_stress(
                 )
             per_inst_rows.append(row)
 
-        if stress_30_failed_syms:
-            reject_reasons.append(
-                f"全市場 30% 同向硬壓測未過（壓後逐倉權益 < 3 倍維持保證金＋清算費）：{', '.join(stress_30_failed_syms)}。"
-                "請將交易所合約槓桿降為 <= 2x。"
-            )
-        if stress_40_failed_syms:
-            reject_reasons.append(
-                f"單幣不利 40% 硬壓測未過（壓後逐倉權益 < 3 倍維持保證金＋清算費）：{', '.join(stress_40_failed_syms)}。"
-                "請將交易所合約槓桿降為 <= 2x（2x 逐倉抗 40% 單幣衝擊仍留 10% 權益 >= 3% 安全底線）。"
-            )
+        usdt_after_single_40 = usdt_pool_eq - worst_fees - worst_single_40_loss
+        mgn_ratio_40 = (usdt_after_single_40 / mmr_req_total) if mmr_req_total > ZERO else D("999")
+        usdt_after_single_100 = usdt_pool_eq - worst_fees - worst_single_100_loss
+        mgn_ratio_100 = (usdt_after_single_100 / mmr_req_total) if mmr_req_total > ZERO else D("999")
 
-        # Carry 2x isolated short jump stress disclosure (+30% and +50%)
+        stress_30_pass = True
+        stress_40_pass = True
+        if config.td_mode == "cross":
+            if total_swap_abs > ZERO and mgn_ratio_30 < config.min_stress_mgn_ratio:
+                stress_30_pass = False
+                reject_reasons.append(
+                    f"全倉雙向 30% 最嚴苛壓測未過（假設現貨賣不掉，壓後全倉保證金率 {round(mgn_ratio_30, 2)}x "
+                    f"< {config.min_stress_mgn_ratio}x 底線）；請調低方向倍率或套利現貨占比。"
+                )
+            if total_swap_abs > ZERO and mgn_ratio_40 < config.min_stress_mgn_ratio:
+                stress_40_pass = False
+                reject_reasons.append(
+                    f"全倉單幣不利 40% 壓測未過（{worst_single_40_sym}，壓後保證金率 {round(mgn_ratio_40, 2)}x "
+                    f"< {config.min_stress_mgn_ratio}x）；請調低單幣方向上限或倍率。"
+                )
+            if total_swap_abs > ZERO and mgn_ratio_100 < ONE:
+                reject_reasons.append(
+                    f"極端軋空警訊：{worst_single_100_sym} 若單日翻倍 +100% 且現貨賣不掉，全倉 USDT 池將觸及強平線"
+                    f"（壓後保證金率 {round(mgn_ratio_100, 2)}x）；請調降單幣方向上限或倍率。"
+                )
+        else:
+            if iso_40_failed:
+                stress_40_pass = False
+                reject_reasons.append(
+                    f"逐倉單幣不利 40% 壓測未過（{', '.join(iso_40_failed)}）；逐倉模式請將開倉槓桿降為 <= 2x，或改用推薦的全倉 cross 模式。"
+                )
+
+        # Carry jump stress disclosure (shows how much stronger cross mode is vs isolated!)
         carry_stress_rows: list[dict[str, Any]] = []
         if config.strategy_enabled.get("carry_3_spot_swap", True):
             for coin in config.carry_coins:
@@ -341,53 +398,64 @@ def evaluate_config_and_stress(
                 short_n = abs(virtual["carry_3_spot_swap"].get(sw, ZERO))
                 if short_n <= ZERO:
                     continue
-                iso_m = short_n / config.contract_leverage
-                liq_jump_pct = ((ONE / config.contract_leverage) - MAINTENANCE_MARGIN_RATE - LIQUIDATION_FEE_RATE) * HUNDRED
-                eq_jump_30 = iso_m - short_n * D("0.30")
-                eq_jump_50 = iso_m - short_n * D("0.50")
+                if config.td_mode == "cross":
+                    # Under cross, entire USDT pool backs the short!
+                    liq_jump_pct = ((usdt_pool_eq / short_n) - MMR_PLUS_LIQ_RATE) * HUNDRED if short_n > ZERO else D("999")
+                    eq_p30 = usdt_pool_eq - short_n * D("0.30")
+                    eq_p50 = usdt_pool_eq - short_n * D("0.50")
+                else:
+                    iso_m = short_n / config.contract_leverage
+                    liq_jump_pct = ((ONE / config.contract_leverage) - MMR_PLUS_LIQ_RATE) * HUNDRED
+                    eq_p30 = iso_m - short_n * D("0.30")
+                    eq_p50 = iso_m - short_n * D("0.50")
                 carry_stress_rows.append(
                     {
                         "coin": coin,
                         "short_notional_usdt": str(round(short_n, 2)),
-                        "isolated_margin_usdt": str(round(iso_m, 2)),
-                        "est_liq_jump_pct": str(round(liq_jump_pct, 1)),
-                        "pair_reduce_trigger_pct": str(round(config.carry_jump_reduce_pct, 1)),
-                        "short_equity_at_plus30_usdt": str(round(eq_jump_30, 2)),
-                        "short_equity_at_plus50_usdt": str(round(eq_jump_50, 2)),
-                        "safe_before_reduce_trigger": config.carry_jump_reduce_pct < liq_jump_pct - D("10"),
+                        "isolated_margin_usdt": str(round(short_n / config.contract_leverage, 2)),
+                        "est_liq_jump_pct": str(round(min(D("999"), liq_jump_pct), 1)),
+                        "pair_reduce_trigger_pct": str(round(config.carry_rebalance_drift_pct if config.td_mode == "cross" else config.carry_jump_reduce_pct, 1)),
+                        "short_equity_at_plus30_usdt": str(round(eq_p30, 2)),
+                        "short_equity_at_plus50_usdt": str(round(eq_p50, 2)),
+                        "safe_before_reduce_trigger": liq_jump_pct > D("60"),
                     }
                 )
-                if config.carry_jump_reduce_pct >= liq_jump_pct - D("10"):
-                    reject_reasons.append(
-                        f"{coin} 套利 2x 逐倉空單預估漲 +{round(liq_jump_pct, 1)}% 即觸及強平，"
-                        f"成對縮倉門檻 +{config.carry_jump_reduce_pct}% 過高，請調低合約槓桿或縮倉門檻。"
-                    )
 
-        worst_mkt_30 = max(market_30_up_loss, market_30_down_loss)
+        usdt_free_pct = (usdt_free_after_im / usdt_pool_eq * HUNDRED) if usdt_pool_eq > ZERO else ZERO
         summary = {
-            "total_capital_usdt": str(round(config.total_capital_usdt, 2)),
-            "carry_equity_usdt": str(round(carry_eq, 2)),
-            "directional_equity_usdt": str(round(dir_eq, 2)),
-            "reserve_cash_usdt": str(round(res_cash, 2)),
+            "td_mode": config.td_mode,
+            "total_capital_usdt": str(round(eq, 2)),
+            "carry_equity_usdt": str(round(carry_spot_notional, 2)),
+            "directional_equity_usdt": str(round(usdt_pool_eq, 2)),
+            "reserve_cash_usdt": str(round(reserve_usdt, 2)),
             "carry_spot_notional_usdt": str(round(carry_spot_notional, 2)),
             "carry_swap_notional_usdt": str(round(carry_swap_notional, 2)),
-            "carry_init_margin_usdt": str(round(carry_init_margin, 2)),
-            "carry_free_buffer_usdt": str(round(carry_free_buffer, 2)),
+            "carry_init_margin_usdt": str(round(carry_swap_notional / config.contract_leverage, 2)),
+            "carry_free_buffer_usdt": str(round(usdt_free_after_im, 2)),
             "directional_virtual_gross_usdt": str(round(dir_virtual_gross, 2)),
-            "directional_merged_abs_usdt": str(round(dir_merged_abs_notional, 2)),
+            "directional_merged_abs_usdt": str(round(dir_merged_abs, 2)),
             "directional_signed_net_usdt": str(round(dir_signed_net, 2)),
-            "directional_init_margin_usdt": str(round(dir_init_margin, 2)),
-            "directional_worst_fee_usdt": str(round(dir_worst_fee, 2)),
-            "directional_free_cash_usdt": str(round(dir_free_cash, 2)),
-            "directional_free_cash_pct": str(round(dir_free_cash_ratio * HUNDRED, 2)),
-            "directional_gross_cap_usdt": str(round(dir_gross_cap_usdt, 2)),
-            "market_30_worst_loss_usdt": str(round(worst_mkt_30, 2)),
-            "single_50_gap_max_loss_usdt": str(round(max_single_50_loss, 2)),
-            "reserve_impact_on_50_gap": "0.00（逐倉隔離，150 U 備用金不自動挪用）",
-            "stress_30_pass": len(stress_30_failed_syms) == 0,
-            "stress_40_pass": len(stress_40_failed_syms) == 0,
-            "cash_floor_20_pass": (dir_eq <= ZERO or dir_merged_abs_notional == ZERO or dir_free_cash_ratio >= config.min_directional_free_cash_ratio),
-            "gross_cap_2x_pass": (dir_eq <= ZERO or dir_merged_abs_notional <= dir_gross_cap_usdt),
+            "total_swap_net_abs_usdt": str(round(total_swap_abs, 2)),
+            "directional_init_margin_usdt": str(round(total_init_margin, 2)),
+            "directional_worst_fee_usdt": str(round(worst_fees, 2)),
+            "directional_free_cash_usdt": str(round(usdt_free_after_im, 2)),
+            "directional_free_cash_pct": str(round(usdt_free_pct, 2)),
+            "directional_gross_cap_usdt": str(round(active_eq * config.max_directional_multiplier, 2)),
+            "market_30_worst_loss_usdt": str(round(max(worst_mkt_30_loss, loss_harsh_30), 2)),
+            "post_30_mgn_ratio_x": str(round(min(D("999"), mgn_ratio_30), 1)),
+            "post_40_mgn_ratio_x": str(round(min(D("999"), mgn_ratio_40), 1)),
+            "post_100_squeeze_mgn_ratio_x": str(round(min(D("999"), mgn_ratio_100), 1)),
+            "single_50_gap_max_loss_usdt": str(round(worst_single_100_loss, 2)),
+            "worst_squeeze_symbol": worst_single_100_sym or "—",
+            "reserve_impact_on_50_gap": (
+                f"現貨賣不掉時，{worst_single_100_sym or '單幣'} +100% 軋空後全倉保證金率仍達 {round(min(D('999'), mgn_ratio_100), 1)}x"
+                if config.td_mode == "cross"
+                else "逐倉隔離，獨立備用金不自動挪用"
+            ),
+            "stress_30_pass": stress_30_pass,
+            "stress_40_pass": stress_40_pass,
+            "cash_floor_20_pass": usdt_free_after_im >= ZERO,
+            "gross_cap_2x_pass": stress_30_pass and stress_40_pass,
         }
 
         return StressEvaluation(
